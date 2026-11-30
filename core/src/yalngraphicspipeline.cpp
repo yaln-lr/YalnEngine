@@ -54,21 +54,34 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
     // ---- 着色器阶段（由着色器程序提供，与加载来源解耦）----
     const std::vector<vk::PipelineShaderStageCreateInfo> shaderStages = shaderProgram.stageInfos();
 
-    // 顶点输入：优先使用配置中的自定义布局；为空时保持 YalnVertexPC。
+    // 顶点输入优先级：vertexLayout（语义化） > vertexBindings/Attributes（兼容） > 默认 PC。
+    // 转换后的 vector 保存在本函数内，足以覆盖管线创建调用期。
+    std::vector<vk::VertexInputBindingDescription> layoutBindings;
+    std::vector<vk::VertexInputAttributeDescription> layoutAttributes;
+
     const auto defaultBinding    = YalnVertexPC::getBindingDescription();
     const auto defaultAttributes = YalnVertexPC::getAttributeDescriptions();
 
     const vk::VertexInputBindingDescription* bindingDescription = &defaultBinding;
-    uint32_t bindingCount = 1u;
+    std::uint32_t bindingCount = 1u;
     const vk::VertexInputAttributeDescription* attributeDescriptions = defaultAttributes.data();
-    uint32_t attributeCount = static_cast<uint32_t>(defaultAttributes.size());
+    std::uint32_t attributeCount = static_cast<std::uint32_t>(defaultAttributes.size());
 
-    if (!m_config.vertexBindings.empty() && !m_config.vertexAttributes.empty())
+    if (m_config.vertexLayout.has_value() && !m_config.vertexLayout->empty())
+    {
+        layoutBindings   = m_config.vertexLayout->toVkBindings();
+        layoutAttributes = m_config.vertexLayout->toVkAttributes();
+        bindingDescription   = layoutBindings.data();
+        bindingCount         = static_cast<std::uint32_t>(layoutBindings.size());
+        attributeDescriptions = layoutAttributes.data();
+        attributeCount       = static_cast<std::uint32_t>(layoutAttributes.size());
+    }
+    else if (!m_config.vertexBindings.empty() && !m_config.vertexAttributes.empty())
     {
         bindingDescription   = m_config.vertexBindings.data();
-        bindingCount         = static_cast<uint32_t>(m_config.vertexBindings.size());
+        bindingCount         = static_cast<std::uint32_t>(m_config.vertexBindings.size());
         attributeDescriptions = m_config.vertexAttributes.data();
-        attributeCount       = static_cast<uint32_t>(m_config.vertexAttributes.size());
+        attributeCount       = static_cast<std::uint32_t>(m_config.vertexAttributes.size());
     }
 
     vk::PipelineVertexInputStateCreateInfo vertexInputInfo(

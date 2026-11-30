@@ -34,6 +34,7 @@ set(VIEWER_SOURCES
     src/yalnscenefactory.cpp
     src/yalnmodematerial.cpp
     src/yalnrendermodecontroller.cpp
+    src/yalnpcnmesh.cpp
 )
 
 set(VIEWER_HEADERS
@@ -42,6 +43,7 @@ set(VIEWER_HEADERS
     include/yalnscenefactory.h
     include/yalnmodematerial.h
     include/yalnrendermodecontroller.h
+    include/yalnpcnmesh.h
 )
 
 # 创建可执行文件

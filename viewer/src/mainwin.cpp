@@ -20,8 +20,10 @@
 
 #include "yalnlight.h"
 #include "yalnnode.h"
+#include "yalnpcnmesh.h"
 #include "yalnperspectivecamera.h"
 #include "yalnrendertypes.h"
+#include "yalnshaderprogram.h"
 
 #include <iostream>
 #include <string>
@@ -291,6 +293,83 @@ void YalnMainWin::onRenderModeTriggered(QAction* action)
     }
 }
 
+void YalnMainWin::onDemoVertexPcn()
+{
+    if (!m_viewer->isInitialized())
+    {
+        showStatus("Vulkan 未初始化");
+        return;
+    }
+
+    // 1. 加载村庄场景作为背景
+    onLoadVillage();
+    if (m_viewer->scene().isEmpty())
+    {
+        showStatus("场景加载失败，无法演示 PCN 顶点格式");
+        return;
+    }
+
+    // 2. 创建 PCN 网格（自定义顶点格式）
+    m_pcnMesh = std::make_unique<YalnPcnMesh>(2.0f, 3.0f);
+
+    // 3. 自定义 shader program（location 0=pos 1=color 2=normal）
+    m_pcnProgram = std::make_unique<YalnSpirvShaderProgram>(
+        "../shaders/vertex_pcn.vert.spv",
+        "../shaders/vertex_pcn.frag.spv");
+    if (!m_pcnProgram->load(m_viewer->device()))
+    {
+        showStatus("PCN 着色器加载失败");
+        return;
+    }
+
+    // 4. 管线配置：使用语义化顶点布局（PCN）
+    YalnPipelineConfig config = m_viewer->pipeline().config();
+    config.vertexLayout = YalnVertexPCN::layout();
+    YalnPipelineHandle pso = m_viewer->createPipeline(config, *m_pcnProgram, "Vertex.PCN");
+    if (pso == YALN_INVALID_PIPELINE)
+    {
+        showStatus("PCN 管线创建失败");
+        return;
+    }
+
+    YalnMaterialDesc desc;
+    desc.name = "Vertex.PCN.Material";
+    desc.defaultPipeline = pso;
+    YalnMaterialHandle material = m_viewer->createMaterial(desc);
+    if (material == YALN_INVALID_MATERIAL)
+    {
+        showStatus("PCN 材质创建失败");
+        return;
+    }
+
+    // 5. 上传网格并挂到场景（等待设备空闲后重建 GPU 缓冲）
+    m_viewer->device().waitIdle();
+    m_viewer->scene().addMesh(m_pcnMesh.get());
+    if (!m_viewer->rebuildScene())
+    {
+        showStatus("PCN 网格上传失败");
+        return;
+    }
+
+    // 6. 给刚加入的网格节点设置材质（根节点最后一个 drawable）
+    //    addMesh 挂到根节点，用递归设置会把整棵树都改成 PCN 材质，
+    //    所以只找名字定位：addMesh 未命名，这里用 drawable 数定位较麻烦，
+    //    改为直接遍历根节点 drawables 的最后一个。
+    YalnNode* root = m_viewer->scene().root();
+    for (const auto& drawable : root->drawables())
+    {
+        if (drawable != nullptr && drawable->mesh() == m_pcnMesh.get())
+        {
+            drawable->setMaterial(material);
+        }
+    }
+
+    m_modeController->refreshScene();
+    std::cout << "[VertexDemo] PCN mesh / layout / shader / PSO ready (material="
+              << material << ")" << std::endl;
+    showStatus("PCN 顶点格式演示已加载");
+}
+
 void YalnMainWin::applyRenderExtensionDemo()
 {
     // 兼容旧的 --demo-render-extension：风车暖色（同管线不同材质）
@@ -348,7 +427,11 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
 
     // ---- 命令行：自动加载场景 / 直接指定模式 ----
     const QStringList args = QApplication::arguments();
-    if (args.contains("--demo-render-extension"))
+    if (args.contains("--demo-vertex-pcn"))
+    {
+        onDemoVertexPcn();
+    }
+    else if (args.contains("--demo-render-extension"))
     {
         onLoadVillage();
         if (!m_viewer->scene().isEmpty())

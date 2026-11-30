@@ -20,6 +20,7 @@ YalnEngine/
 │   │   ├── yalnmateriallibrary.h # 材质注册表（YalnMaterialHandle）
 │   │   ├── yalnrendertypes.h   # 句柄 / Pass 掩码 / 材质推常量
 │   │   ├── yalnmesh.h          # 网格数据（YalnMesh/YalnCube/YalnSphere/YalnPyramid）
+│   │   ├── yalnvertex.h        # 通用顶点体系（语义/布局 + P/PC/PCN 等预设）
 │   │   ├── yalncamera.h        # 相机基类
 │   │   ├── yalnperspectivecamera.h  # 透视相机
 │   │   ├── yalnnode.h          # 场景树节点（变换/开关/自旋/公告板）
@@ -32,15 +33,19 @@ YalnEngine/
 │   ├── include/yalnscenefactory.h    # YalnSceneFactory（村庄场景工厂，资产持有网格）
 │   ├── include/yalnmodematerial.h # 模式专用材质（白膜/线框 PSO + 材质包装）
 │   ├── include/yalnrendermodecontroller.h # 渲染模式控制器（白膜/线框/叠加）
+│   ├── include/yalnpcnmesh.h # YalnPcnMesh（PCN 自定义顶点格式验证网格）
 │   └── src/main.cpp            # 入口：装配 QApplication + YalnMainWin
 ├── shader/shaders/             # 共享着色器源码（GLSL，构建时编译到 build/mingw/shaders）
 │   ├── shader.vert             # 顶点着色器（GLSL）
 │   ├── shader.frag             # 片段着色器（Blinn-Phong 光照，GLSL）
-│   └── white.frag              # 白膜片元着色器（忽略顶点色，GLSL）
+│   ├── white.frag              # 白膜片元着色器（忽略顶点色，GLSL）
+│   ├── vertex_pcn.vert         # PCN 演示顶点着色器（位置+颜色+法线）
+│   └── vertex_pcn.frag         # PCN 演示片元着色器（法线 Blinn-Phong）
 ├── docs/                       # 设计文档
 │   ├── 渲染管线接口使用说明.md   # 帧策略/Pass/材质/管线扩展点
 │   ├── Viewer渲染模式与MainWindow重构.md # 渲染模式/场景工厂/主窗口重构
 │   ├── 灯光系统设计说明.md      # 灯光架构、法线方案、衰减模型、v2 方向
+│   ├── 通用顶点体系设计与实现.md # 语义化顶点布局、预设、自定义格式四步走
 │   └── 灯光使用说明.md          # 四类光源 API、调参指南、FAQ
 ├── thirdparty/                 # 第三方依赖（DLL、Eigen 头文件）
 ├── build/                      # 构建输出目录（已由 .gitignore 忽略）
@@ -84,7 +89,7 @@ $env:PATH       = "D:/msys64/ucrt64/bin;f:/YalnEngine/build/mingw/core;D:/QT6/6.
 $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 ```
 
-常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--mode=0..4`（切换渲染模式）、`--quit-after=秒`（定时退出）、`--demo-render-extension`（旧材质示例）。
+常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--mode=0..4`（切换渲染模式）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
 
 ### VS Code
 
@@ -166,6 +171,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **统一缓冲区 (UBO)**: 每帧动态更新变换矩阵、相机位置与灯光数据
 - **索引缓冲区**: 高效渲染，重用顶点数据构建三角形面
 - **网格系统**: 支持 YalnMesh 基类及 YalnCube（立方体）、YalnSphere（球体）、YalnPyramid（四棱锥），可选纯色填充
+- **通用顶点体系**: 语义化 `YalnVertexLayout`（stream + element）描述顶点输入，内置 P / PC / PN / PCN / PNUv / PCNUv / PCNUvT 预设；管线按 `vertexLayout` > 兼容字段 > 默认 `YalnVertexPC` 回退，`validateConfig()` 先校验布局。自定义格式四步走：struct + layout + shader + PSO（详见 `docs/通用顶点体系设计与实现.md`）
 - **场景延迟加载**: 程序启动为空场景仅清屏，菜单加载后才构建场景树与 GPU 缓冲；修改场景树后经 `rebuildScene()` 重建
 - **验证层**: Debug 模式下启用 Vulkan 验证层
 - **着色器自动编译**: 构建时使用 glslc 自动编译 GLSL 着色器

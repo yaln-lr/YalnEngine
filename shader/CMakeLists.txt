@@ -53,8 +53,17 @@ if(GLSLC_EXECUTABLE)
         COMMAND ${GLSLC_EXECUTABLE} ${SHADER_DIR}/white.frag -o ${SPV_DIR}/white.frag.spv
         DEPENDS ${SHADER_DIR}/white.frag COMMENT "Compiling white-model fragment shader")
 
+    # PCN 顶点格式演示（位置 + 颜色 + 法线）
+    add_custom_command(OUTPUT ${SPV_DIR}/vertex_pcn.vert.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${SHADER_DIR}/vertex_pcn.vert -o ${SPV_DIR}/vertex_pcn.vert.spv
+        DEPENDS ${SHADER_DIR}/vertex_pcn.vert COMMENT "Compiling PCN vertex shader")
+    add_custom_command(OUTPUT ${SPV_DIR}/vertex_pcn.frag.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${SHADER_DIR}/vertex_pcn.frag -o ${SPV_DIR}/vertex_pcn.frag.spv
+        DEPENDS ${SHADER_DIR}/vertex_pcn.frag COMMENT "Compiling PCN fragment shader")
+
     add_custom_target(compile_shaders ALL
-        DEPENDS ${SPV_DIR}/shader.vert.spv ${SPV_DIR}/shader.frag.spv ${SPV_DIR}/white.frag.spv)
+        DEPENDS ${SPV_DIR}/shader.vert.spv ${SPV_DIR}/shader.frag.spv ${SPV_DIR}/white.frag.spv
+                ${SPV_DIR}/vertex_pcn.vert.spv ${SPV_DIR}/vertex_pcn.frag.spv)
         
 else()
     message(WARNING "glslc not found, shader compilation skipped")

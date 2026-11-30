@@ -37,6 +37,13 @@ public:
     virtual const std::vector<YalnVertexPC>& getVertices() const = 0;
     virtual const std::vector<uint32_t>&     getIndices()  const = 0;
 
+    // 顶点布局语义。默认 YalnVertexPC；自定义格式的网格覆盖此方法，
+    // 并让管线配置使用相同的 YalnVertexLayout。
+    virtual const YalnVertexLayout& getVertexLayout() const
+    {
+        return YalnVertexPC::layout();
+    }
+
     // 类型化顶点数据视图。默认把 getVertices() 当作 YalnVertexPC 数组；
     // 自定义顶点格式的网格覆盖 vertexView()，并在管线配置中声明对应布局。
     virtual YalnVertexView vertexView() const

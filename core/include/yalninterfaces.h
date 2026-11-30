@@ -36,6 +36,7 @@
 #include "yalnbuffer.h"   // YalnGpuMesh 需要缓冲类型
 #include "yalnlight.h"    // 场景级光源
 #include "yalnrendertypes.h"
+#include "yalnvertex.h"   // YalnVertexLayout（顶点输入配置）
 
 class IYalnDevice;
 class IYalnSwapChain;
@@ -124,8 +125,11 @@ struct YALN_CORE_EXPORT YalnPipelineConfig {
 
     std::vector<vk::DescriptorSetLayoutBinding> descriptorBindings;  // 空 = 无描述符
 
-    // 自定义顶点布局；为空时默认使用 YalnVertexPC（位置 + 颜色）。
-    // 典型用法：新网格格式 = 新顶点结构 + 这里填 binding/attribute。
+    // 语义化顶点布局（推荐）。设置后优先使用，自动转为 Vulkan 描述。
+    // 未设置时回退到下面的兼容字段，两者都未设置时默认 YalnVertexPC。
+    std::optional<YalnVertexLayout> vertexLayout;
+
+    // 兼容字段：直接填 Vulkan 描述。vertexLayout 优先于它们。
     std::vector<vk::VertexInputBindingDescription>   vertexBindings;
     std::vector<vk::VertexInputAttributeDescription> vertexAttributes;
 

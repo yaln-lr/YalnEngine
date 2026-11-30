@@ -9,6 +9,8 @@
 #include "yalnscenefactory.h"
 #include "yalnrendermodecontroller.h"
 
+class YalnPcnMesh;
+
 class QLabel;
 class QtViewer;
 class QActionGroup;
@@ -32,6 +34,7 @@ public:
 
 private slots:
     void onLoadVillage();
+    void onDemoVertexPcn();
     void onRenderModeTriggered(QAction* action);
     void onAbout();
     void onQuit();
@@ -49,6 +52,10 @@ private:
 
     YalnSceneAsset m_sceneAsset;
     std::unique_ptr<YalnRenderModeController> m_modeController;
+
+    // --demo-vertex-pcn 使用的自定义格式网格（必须比 scene 活得久）
+    std::unique_ptr<YalnPcnMesh> m_pcnMesh;
+    std::unique_ptr<YalnSpirvShaderProgram> m_pcnProgram;
 
     QElapsedTimer m_fpsTimer;
     int           m_lastFrameCount = 0;

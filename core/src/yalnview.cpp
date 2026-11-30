@@ -421,6 +421,16 @@ bool YalnView::validateConfig(std::vector<std::string>& issues)
         issues.push_back("组合错误：管线启用深度测试/写入，但渲染通道未启用深度附件");
     }
 
+    // ---- 6.5 顶点布局：若设置则必须合法 ----
+    if (m_pipelineConfig.vertexLayout.has_value())
+    {
+        std::string vertexReason;
+        if (!m_pipelineConfig.vertexLayout->validate(&vertexReason))
+        {
+            issues.push_back("管线配置：顶点布局非法 - " + vertexReason);
+        }
+    }
+
     // ---- 7. 同时飞行帧数 ∈ [1, 交换链图像数量] ----
     const uint32_t imageCount = static_cast<uint32_t>(m_swapChain->images().size());
     if (m_rendererConfig.maxFramesInFlight < 1)

@@ -82,10 +82,11 @@ cmake --build build/mingw
 
 ### 运行
 
-可执行文件：`build/mingw/viewer/yalnviewer.exe`（工作目录须为其所在目录，着色器按相对路径 `../shaders/` 加载）。运行前需保证 DLL 与校验层可寻址：
+可执行文件：`build/mingw/viewer/yalnviewer.exe`（工作目录须为其所在目录，着色器按相对路径 `../shaders/` 加载）。构建后 exe 目录已自包含：post-build 会拷入引擎核心 DLL 与 MinGW 运行时，并在首次构建时用 `windeployqt` 部署 Qt 运行时，可直接双击运行、无需配置 PATH（已实测在仅含 System32 的 PATH 下正常渲染退出）。
+
+校验层需 Vulkan SDK 可寻址；找不到时会打印提示并降级为无校验运行，不会让启动失败：
 
 ```powershell
-$env:PATH       = "D:/msys64/ucrt64/bin;f:/YalnEngine/build/mingw/core;D:/QT6/6.11.0/mingw_64/bin;D:/VulkanSDK/1.4.341.1/Bin;$env:PATH"
 $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 ```
 
@@ -173,7 +174,8 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **网格系统**: 支持 YalnMesh 基类及 YalnCube（立方体）、YalnSphere（球体）、YalnPyramid（四棱锥），可选纯色填充
 - **通用顶点体系**: 语义化 `YalnVertexLayout`（stream + element）描述顶点输入，内置 P / PC / PN / PCN / PNUv / PCNUv / PCNUvT 预设；管线按 `vertexLayout` > 兼容字段 > 默认 `YalnVertexPC` 回退，`validateConfig()` 先校验布局。自定义格式四步走：struct + layout + shader + PSO（详见 `docs/通用顶点体系设计与实现.md`）
 - **场景延迟加载**: 程序启动为空场景仅清屏，菜单加载后才构建场景树与 GPU 缓冲；修改场景树后经 `rebuildScene()` 重建
-- **验证层**: Debug 模式下启用 Vulkan 验证层
+- **验证层**: Debug 模式下启用 Vulkan 验证层；校验层不可寻址（部署机无 SDK）时打印提示并降级为无校验运行，不阻断启动
+- **运行时自包含部署**: 构建后 exe 目录拷入核心 DLL、MinGW 运行时与 Qt 运行时（windeployqt），无需配置 PATH 即可运行
 - **着色器自动编译**: 构建时使用 glslc 自动编译 GLSL 着色器
 - **交互控制**: 键盘 + 鼠标实时控制相机，菜单控制场景加载与自动旋转
 - **渲染模式切换**: 正常 / 白膜 / 网格 / 白膜+网格 / 正常+网格 五种模式，切换只改 drawable 的主材质与叠加材质列表、不重建 GPU 资源；白膜走独立 shader，线框由常驻的叠加 Pass 绘制（详见 `docs/Viewer渲染模式与MainWindow重构.md`）

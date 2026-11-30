@@ -56,10 +56,15 @@ bool YalnVulkanInstance::checkValidationLayerSupport() const
 bool YalnVulkanInstance::create(std::string_view applicationName,
                                 const std::vector<const char*>& extensions)
 {
-    if (YALN_ENABLE_VALIDATION_LAYER && !checkValidationLayerSupport())
+    // 校验层优雅降级：开发机构默认启用（YALN_ENABLE_VALIDATION_LAYER），
+    // 但层库需要 Vulkan SDK（VK_LAYER_PATH）才可寻址。部署机上找不到时
+    // 禁用校验层继续运行，而不是让实例创建直接失败。
+    bool useValidation = YALN_ENABLE_VALIDATION_LAYER;
+    if (useValidation && !checkValidationLayerSupport())
     {
-        std::cerr << "Validation layer requested, but not available!" << std::endl;
-        return false;
+        std::cerr << "Validation layer requested, but not available - "
+                     "continuing without validation" << std::endl;
+        useValidation = false;
     }
 
     // string_view 不保证 null 结尾，Vulkan C API 需要 C 字符串，局部拷贝一份。
@@ -74,13 +79,13 @@ bool YalnVulkanInstance::create(std::string_view applicationName,
     vk::InstanceCreateInfo createInfo(
         {},
         &appInfo,
-        YALN_ENABLE_VALIDATION_LAYER ? static_cast<uint32_t>(layers.size()) : 0u,
+        useValidation ? static_cast<uint32_t>(layers.size()) : 0u,
         layers.data(),
         static_cast<uint32_t>(extensions.size()),
         extensions.data());
 
     auto debugCreateInfo = populateDebugMessengerCreateInfo();
-    if (YALN_ENABLE_VALIDATION_LAYER)
+    if (useValidation)
     {
         createInfo.pNext = &debugCreateInfo;
     }

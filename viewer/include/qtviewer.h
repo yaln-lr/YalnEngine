@@ -39,6 +39,7 @@ protected:
     virtual bool createSurface() override;
 
     // Qt 事件处理
+    bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;

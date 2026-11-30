@@ -32,6 +32,8 @@ QtViewer::QtViewer(QWidget* parent)
     // 启用原生窗口
     setAttribute(Qt::WA_PaintOnScreen);
     setAttribute(Qt::WA_NativeWindow);
+    // 禁止 Qt 在 Vulkan 呈现前用调色板底色擦除窗口（缩放/遮挡恢复时防闪白）
+    setAttribute(Qt::WA_NoSystemBackground);
 }
 
 QtViewer::~QtViewer()
@@ -155,19 +157,42 @@ void QtViewer::resizeEvent(QResizeEvent* event)
     m_width = size.width();
     m_height = size.height();
 
-    // 如果 Vulkan 已初始化，重新创建交换链
-    if (isInitialized()) {
-        recreateSwapChain();
-
-        // 使用交换链的实际大小更新相机宽高比
-        if (camera()) {
-            const vk::Extent2D extent = swapChainExtent();
-            if (extent.height != 0) {
-                float aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-                camera()->setAspectRatio(aspect);
-            }
-        }
+    if (!isInitialized()) {
+        return;
     }
+
+    // 相机宽高比立即跟随（纯 CPU 侧），拖拽过程中透视保持正确
+    if (camera() && m_width > 0 && m_height > 0) {
+        camera()->setAspectRatio(static_cast<float>(m_width) / static_cast<float>(m_height));
+    }
+
+    // 尺寸无效（最小化/拖出屏幕）时跳过，恢复尺寸的 resizeEvent 会再次触发
+    if (m_width == 0 || m_height == 0) {
+        return;
+    }
+
+    // 在事件循环里立即轻量重建交换链。时机优势：
+    // - Qt 会把同一批 WM_SIZE 合并为一次 resizeEvent（≤帧率），重建恰好在
+    //   下一帧渲染之前完成——下一帧 acquire 直接命中新尺寸，交换链永不过期；
+    // - 不会呈现"旧尺寸被拉伸"的帧（DWM 缩放跳变），也不会因过期跳帧露出
+    //   窗口底色——这两者都是连续缩放时闪烁的来源；
+    // - 重建走轻量路径（图像数量不变时只重建交换链+帧缓冲，约 1ms），
+    //   逐次重建也不构成负担；最小化恢复/跨显示器等不走此处的场景由
+    //   drawFrame 的过期重试兜底。
+    recreateSwapChain();
+}
+
+bool QtViewer::event(QEvent* event)
+{
+    // 不覆写快捷键：viewer 有焦点时 keyPressEvent 会 accept 按键，
+    // 若默认接受 ShortcutOverride，Ctrl+L 等菜单快捷键将永远无法触发。
+    // 忽略该事件让 QShortcutMap 优先处理，未匹配的按键再走 keyPressEvent。
+    if (event->type() == QEvent::ShortcutOverride)
+    {
+        event->ignore();
+        return true;
+    }
+    return QWidget::event(event);
 }
 
 void QtViewer::keyPressEvent(QKeyEvent* event)

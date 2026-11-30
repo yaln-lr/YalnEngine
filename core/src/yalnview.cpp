@@ -502,9 +502,28 @@ void YalnView::recreateSwapChain()
         return;
     }
 
+    // 零尺寸守卫：窗口最小化/拖出屏幕时表面尺寸为 0，交换链无法合法创建。
+    // 跳过本次重建（旧状态保持原样），等窗口恢复尺寸后 acquire/present
+    // 会再次报 OUT_OF_DATE，自然触发重建。
+    try
+    {
+        const vk::SurfaceCapabilitiesKHR caps =
+            m_device->physicalDevice().getSurfaceCapabilitiesKHR(*m_surface->handle());
+        if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0)
+        {
+            return;
+        }
+    }
+    catch (const std::exception&)
+    {
+        return;
+    }
+
     try
     {
         m_device->waitIdle();
+
+        const size_t oldImageCount = m_swapChain->images().size();
 
         m_renderPass->destroyFramebuffers();
         m_swapChain->destroy();
@@ -521,8 +540,13 @@ void YalnView::recreateSwapChain()
             return;
         }
 
-        // 图像数量可能变化，命令缓冲/描述符/同步对象需要一起重建
-        m_renderer->recreate(*m_swapChain, *m_pipeline);
+        // 仅当图像数量变化时才重建渲染器帧资源（uniform/描述符/命令缓冲/同步对象）。
+        // 纯尺寸变化不需要：命令缓冲每帧重录（framebuffer 按新索引取），其余与尺寸无关。
+        // 拖拽缩放期间每帧都可能重建，轻量路径（交换链+帧缓冲）才能保持流畅。
+        if (m_swapChain->images().size() != oldImageCount)
+        {
+            m_renderer->recreate(*m_swapChain, *m_pipeline);
+        }
     }
     catch (const std::exception& e)
     {
@@ -541,10 +565,17 @@ void YalnView::drawFrame()
 
     try
     {
-        const auto result = m_renderer->drawFrame(*m_swapChain, *m_pipeline, *m_renderPass, *m_scene, m_camera_ptr);
-        if (result == YalnFrameResult::SwapChainOutOfDate)
+        auto result = m_renderer->drawFrame(*m_swapChain, *m_pipeline, *m_renderPass, *m_scene, m_camera_ptr);
+
+        // 交换链过期：立即重建并当场重试本帧，保证不跳过呈现——
+        // 若跳帧不画，系统会用窗口底色填充，与正常帧交替即表现为"一闪一闪"。
+        // 重试上限防死循环；重建在图像数量不变时只重建交换链+帧缓冲（轻量）。
+        for (int retry = 0;
+             result == YalnFrameResult::SwapChainOutOfDate && retry < 3;
+             retry++)
         {
             recreateSwapChain();
+            result = m_renderer->drawFrame(*m_swapChain, *m_pipeline, *m_renderPass, *m_scene, m_camera_ptr);
         }
     }
     catch (const std::exception& e)

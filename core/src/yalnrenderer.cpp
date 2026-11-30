@@ -342,16 +342,29 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
         return FrameResult::Failed;
     }
 
-    // 获取交换链图像
+    // 获取交换链图像。
+    // 超时必须有限：若交换链图像被占用殆尽（异常场景），UINT64_MAX 会让
+    // acquire 永久阻塞、GUI 线程假死（VUID-vkAcquireNextImageKHR-surface-07783）。
     auto [acquireResult, imageIndex] = swapChain.handle().acquireNextImage(
-        std::numeric_limits<uint64_t>::max(),
+        250'000'000u,   // 250ms：正常帧 <16ms，超时视为本帧跳过
         *m_imageAvailableSemaphores[m_currentFrame],
         VK_NULL_HANDLE);
 
-    if (acquireResult == vk::Result::eErrorOutOfDateKHR || acquireResult == vk::Result::eSuboptimalKHR)
+    if (acquireResult == vk::Result::eErrorOutOfDateKHR)
     {
+        // 未取得图像、信号量未置位——可安全跳过，由调用方重建交换链
         return FrameResult::SwapChainOutOfDate;
     }
+    if (acquireResult == vk::Result::eTimeout)
+    {
+        // 图像暂时不可用（未取得图像、信号量未置位）——跳过本帧，下帧重试
+        return FrameResult::NotReady;
+    }
+
+    // eSuboptimalKHR：图像已取得、信号量已置位——不能像 OutOfDate 那样跳过！
+    // 跳过会泄漏图像与 signaled 信号量，防抖期间图像耗尽后 acquire 永久阻塞。
+    // 正确做法：本帧照常渲染并 present 归还图像，返回值再报告给调用方重建。
+    const bool suboptimal = (acquireResult == vk::Result::eSuboptimalKHR);
 
     // 更新 uniform：投影视图矩阵 + 相机位置 + 灯光打包
     YalnFrameUniform ubo{};
@@ -415,11 +428,28 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
         swapChains.data(),
         &imageIndex);
 
-    const auto presentResult = m_device->presentQueue().presentKHR(presentInfo);
+    // present 的错误码可能以异常形式抛出（vulkan-hpp 行为），无论哪种形式，
+    // 图像都已提交归还，只需报告调用方重建
+    vk::Result presentResult = vk::Result::eSuccess;
+    try
+    {
+        presentResult = m_device->presentQueue().presentKHR(presentInfo);
+    }
+    catch (const vk::OutOfDateKHRError&)
+    {
+        presentResult = vk::Result::eErrorOutOfDateKHR;
+    }
+    catch (const vk::SystemError& e)
+    {
+        std::cerr << "[YalnRenderer] present exception: " << e.what() << std::endl;
+        presentResult = vk::Result::eErrorOutOfDateKHR;
+    }
 
     m_currentFrame = (m_currentFrame + 1) % m_maxFramesInFlight;
 
-    if (presentResult == vk::Result::eErrorOutOfDateKHR || presentResult == vk::Result::eSuboptimalKHR)
+    if (suboptimal
+        || presentResult == vk::Result::eErrorOutOfDateKHR
+        || presentResult == vk::Result::eSuboptimalKHR)
     {
         return FrameResult::SwapChainOutOfDate;
     }

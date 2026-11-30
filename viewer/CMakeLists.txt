@@ -79,4 +79,35 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     $<TARGET_FILE_DIR:${PROJECT_NAME}>/shaders
 )
 
+# ---- 运行时 DLL 部署：保证 exe 目录自包含（终端 / 双击直接运行，无需配置 PATH）----
+# 1) 引擎核心库（每次构建后同步最新版本）
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_FILE:yaln_core>
+        $<TARGET_FILE_DIR:${PROJECT_NAME}>
+)
+
+# 2) MinGW 运行时（libgcc/libstdc++/libwinpthread），从编译器目录拷贝
+get_filename_component(MINGW_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${MINGW_BIN_DIR}/libgcc_s_seh-1.dll"
+        "${MINGW_BIN_DIR}/libstdc++-6.dll"
+        "${MINGW_BIN_DIR}/libwinpthread-1.dll"
+        $<TARGET_FILE_DIR:${PROJECT_NAME}>
+)
+
+# 3) Qt 运行时：首次构建时用 windeployqt 部署（幂等，已有插件目录则跳过更新）
+if(QT_DEPLOY_DONE)
+    # 已部署过，跳过（避免每次构建重复跑 windeployqt）
+elseif(WIN32 AND Qt6_DIR)
+    find_program(WINDEPLOYQT_EXE windeployqt HINTS "${Qt6_DIR}/../../../bin")
+    if(WINDEPLOYQT_EXE)
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            COMMAND "${WINDEPLOYQT_EXE}" --no-compiler-runtime "$<TARGET_FILE:${PROJECT_NAME}>"
+            COMMENT "Deploying Qt runtime (windeployqt)")
+        set(QT_DEPLOY_DONE TRUE CACHE INTERNAL "windeployqt 已配置")
+    endif()
+endif()
+
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION bin)

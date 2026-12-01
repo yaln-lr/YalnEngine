@@ -145,7 +145,7 @@ protected:
     virtual std::vector<const char*> getRequiredInstanceExtensions();
 
     // 帧循环与交换链重建（由平台层在定时器/尺寸变化时驱动）
-    virtual void recreateSwapChain();
+    virtual bool recreateSwapChain();
     void         drawFrame();
 
 private:

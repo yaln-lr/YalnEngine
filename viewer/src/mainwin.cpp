@@ -17,6 +17,7 @@
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWidget>
 
 #include "yalnlight.h"
 #include "yalnnode.h"
@@ -64,8 +65,14 @@ void YalnMainWin::buildUi()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    m_viewer = new QtViewer(centralFrame);
-    layout->addWidget(m_viewer, 1);
+    // QWindow 不能直接 addWidget；用 createWindowContainer 嵌入 Qt 布局。
+    // 容器接管 QWindow 的所有权，m_viewer 仍用于信号/接口调用。
+    m_viewer = new QtViewer();
+    QWidget* viewerContainer = QWidget::createWindowContainer(m_viewer, centralFrame);
+    viewerContainer->setMinimumSize(640, 480);
+    viewerContainer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    viewerContainer->setFocusPolicy(Qt::StrongFocus);
+    layout->addWidget(viewerContainer, 1);
 
     m_statusLabel = new QLabel("Ready | FPS: --", centralFrame);
     m_statusLabel->setAlignment(Qt::AlignCenter);

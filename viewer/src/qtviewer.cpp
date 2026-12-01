@@ -7,8 +7,8 @@
 #include <iostream>
 #include <glm/gtc/matrix_transform.hpp>
 
-QtViewer::QtViewer(QWidget* parent)
-    : QWidget(parent)
+QtViewer::QtViewer(QWindow* parent)
+    : QWindow(parent)
     , YalnView()
     , m_autoRotate(true)
     , m_autoRotateSpeed(1.0f)
@@ -23,17 +23,9 @@ QtViewer::QtViewer(QWidget* parent)
     , m_width(800)
     , m_height(600)
 {
-    // 设置 Qt Widget 属性
-    setMinimumSize(640, 480);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    setFocusPolicy(Qt::StrongFocus);
-    setMouseTracking(true);
-
-    // 启用原生窗口
-    setAttribute(Qt::WA_PaintOnScreen);
-    setAttribute(Qt::WA_NativeWindow);
-    // 禁止 Qt 在 Vulkan 呈现前用调色板底色擦除窗口（缩放/遮挡恢复时防闪白）
-    setAttribute(Qt::WA_NoSystemBackground);
+    // QWindow 是原生窗口，不参与 QWidget backing store/paintEvent。
+    // 不再设置 WA_PaintOnScreen/WA_NoSystemBackground 等 QWidget 属性。
+    setTitle(QStringLiteral("QtViewer"));
 }
 
 QtViewer::~QtViewer()
@@ -57,8 +49,8 @@ bool QtViewer::createSurface()
     );
 
     try {
-        auto vulkanSurface = vulkanInstance().handle().createWin32SurfaceKHR(createInfo);
-        surface().set(std::move(vulkanSurface));
+        auto vulkanSurface = YalnView::vulkanInstance().handle().createWin32SurfaceKHR(createInfo);
+        YalnView::surface().set(std::move(vulkanSurface));
         return true;
     }
     catch (const vk::SystemError& e) {
@@ -77,8 +69,8 @@ bool QtViewer::createSurface()
     );
 
     try {
-        auto vulkanSurface = vulkanInstance().handle().createMacOSSurfaceMVK(createInfo);
-        surface().set(std::move(vulkanSurface));
+        auto vulkanSurface = YalnView::vulkanInstance().handle().createMacOSSurfaceMVK(createInfo);
+        YalnView::surface().set(std::move(vulkanSurface));
         return true;
     }
     catch (const vk::SystemError& e) {
@@ -94,6 +86,10 @@ bool QtViewer::createSurface()
 
 bool QtViewer::initialize(std::string_view appName)
 {
+    // QWindow 可能还没有创建原生窗口；winId() 会按需创建 HWND，
+    // 保证 YalnView::createSurface() 能拿到有效的 Win32 句柄。
+    (void)winId();
+
     // 调用基类初始化（内部按顺序驱动各子系统）
     if (!initVulkan(appName)) {
         emit vulkanInitialized(false);
@@ -118,8 +114,28 @@ void QtViewer::startRenderLoop()
     m_renderTimer->start(16); // ~60 FPS
 }
 
+void QtViewer::flushPendingResize()
+{
+    if (!m_pendingResize || !isInitialized()) {
+        return;
+    }
+    m_pendingResize = false;
+
+    if (m_width == 0 || m_height == 0) {
+        return;
+    }
+
+    // 重建失败（0x0、拖拽中 surface 暂时无效等）时保持 pending，
+    // 下一帧/下一次 expose 再试，避免永久停在 NotReady。
+    if (!recreateSwapChain()) {
+        m_pendingResize = true;
+    }
+}
+
 void QtViewer::onFrameTimeout()
 {
+    flushPendingResize();
+
     // 自动旋转：绕竖直轴 Z 水平公转（引擎 Z 轴向上）
     if (m_autoRotate && camera()) {
         YalnCameraPtr cam = camera();
@@ -142,15 +158,22 @@ void QtViewer::onFrameTimeout()
     emit frameRendered(m_frameCount);
 }
 
-void QtViewer::paintEvent(QPaintEvent* event)
+void QtViewer::exposeEvent(QExposeEvent* event)
 {
-    (void)event;
-    // Vulkan 渲染由定时器控制，此处不需要额外处理
+    QWindow::exposeEvent(event);
+
+    // 窗口重新暴露（resize/遮挡恢复）时补一帧，避免短暂露出系统背景。
+    if (!isExposed() || !isInitialized() || m_width == 0 || m_height == 0) {
+        return;
+    }
+
+    flushPendingResize();
+    drawFrame();
 }
 
 void QtViewer::resizeEvent(QResizeEvent* event)
 {
-    QWidget::resizeEvent(event);
+    QWindow::resizeEvent(event);
 
     // 更新尺寸
     QSize size = event->size();
@@ -171,15 +194,10 @@ void QtViewer::resizeEvent(QResizeEvent* event)
         return;
     }
 
-    // 在事件循环里立即轻量重建交换链。时机优势：
-    // - Qt 会把同一批 WM_SIZE 合并为一次 resizeEvent（≤帧率），重建恰好在
-    //   下一帧渲染之前完成——下一帧 acquire 直接命中新尺寸，交换链永不过期；
-    // - 不会呈现"旧尺寸被拉伸"的帧（DWM 缩放跳变），也不会因过期跳帧露出
-    //   窗口底色——这两者都是连续缩放时闪烁的来源；
-    // - 重建走轻量路径（图像数量不变时只重建交换链+帧缓冲，约 1ms），
-    //   逐次重建也不构成负担；最小化恢复/跨显示器等不走此处的场景由
-    //   drawFrame 的过期重试兜底。
-    recreateSwapChain();
+    // 不在 resizeEvent 里同步重建交换链：拖拽时 WM_SIZE 可能很密集，
+    // 每次都 waitIdle + 销毁/创建会产生多个无交换链窗口期。
+    // 合并到下一帧/下一次 expose，只重建一次，并在重建后立即 present。
+    m_pendingResize = true;
 }
 
 bool QtViewer::event(QEvent* event)
@@ -192,7 +210,7 @@ bool QtViewer::event(QEvent* event)
         event->ignore();
         return true;
     }
-    return QWidget::event(event);
+    return QWindow::event(event);
 }
 
 void QtViewer::keyPressEvent(QKeyEvent* event)
@@ -273,6 +291,9 @@ void QtViewer::handleKeyInput(int key, bool pressed)
 
 void QtViewer::mousePressEvent(QMouseEvent* event)
 {
+    // 嵌入式 QWindow 需要主动获取焦点，键盘事件才会继续进入本类。
+    requestActivate();
+
     m_isMousePressed = true;
     m_mouseButton = event->button();
     m_lastMouseX = static_cast<float>(event->position().x());

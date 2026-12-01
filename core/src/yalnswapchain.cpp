@@ -4,8 +4,11 @@
 
 #include <array>
 #include <limits>
+#include <utility>
 
-bool YalnSwapChain::create(const IYalnDevice& device, const IYalnSurface& surface)
+bool YalnSwapChain::create(const IYalnDevice& device,
+                           const IYalnSurface& surface,
+                           vk::SwapchainKHR oldSwapchain)
 {
     m_device  = &device;
     m_surface = &surface;
@@ -19,6 +22,13 @@ bool YalnSwapChain::create(const IYalnDevice& device, const IYalnSurface& surfac
     const vk::SurfaceFormatKHR surfaceFormat = chooseSurfaceFormat(support.formats);
     const vk::PresentModeKHR   presentMode   = choosePresentMode(support.presentModes);
     const vk::Extent2D         extent        = chooseSwapExtent(support.capabilities);
+
+    // 拖拽/最小化瞬间可能拿到 0x0；不要调用 vkCreateSwapchainKHR，
+    // 否则 Intel 驱动会返回 VK_ERROR_OUT_OF_HOST_MEMORY。
+    if (extent.width == 0 || extent.height == 0)
+    {
+        return false;
+    }
 
     uint32_t imageCount = support.capabilities.minImageCount + 1;
     if (support.capabilities.maxImageCount > 0 && imageCount > support.capabilities.maxImageCount)
@@ -47,7 +57,7 @@ bool YalnSwapChain::create(const IYalnDevice& device, const IYalnSurface& surfac
         vk::CompositeAlphaFlagBitsKHR::eOpaque,
         presentMode,
         VK_TRUE,
-        nullptr);
+        oldSwapchain);
 
     if (indices.graphicsFamily != indices.presentFamily)
     {
@@ -56,12 +66,39 @@ bool YalnSwapChain::create(const IYalnDevice& device, const IYalnSurface& surfac
         createInfo.pQueueFamilyIndices   = queueFamilyIndices.data();
     }
 
-    m_swapChain = vk::raii::SwapchainKHR(device.device(), createInfo);
-    m_images    = m_swapChain.getImages();
+    // 先创建新交换链和新视图；失败时旧交换链/旧视图保持不变。
+    vk::raii::SwapchainKHR newSwapChain(device.device(), createInfo);
+    const std::vector<vk::Image> newImages = newSwapChain.getImages();
+
+    std::vector<vk::raii::ImageView> newImageViews;
+    newImageViews.reserve(newImages.size());
+    for (const vk::Image image : newImages)
+    {
+        vk::ImageViewCreateInfo viewInfo(
+            {},
+            image,
+            vk::ImageViewType::e2D,
+            surfaceFormat.format,
+            {},
+            { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
+
+        newImageViews.emplace_back(device.device(), viewInfo);
+    }
+
+    if (newImageViews.empty())
+    {
+        return false;
+    }
+
+    // 新交换链已就绪，再释放旧视图和旧交换链。
+    m_imageViews.clear();
+    m_swapChain = std::move(newSwapChain);
+    m_images    = newImages;
+    m_imageViews = std::move(newImageViews);
     m_format    = surfaceFormat.format;
     m_extent    = extent;
 
-    return createImageViews();
+    return true;
 }
 
 void YalnSwapChain::destroy()
@@ -71,27 +108,6 @@ void YalnSwapChain::destroy()
     m_swapChain = nullptr;
     m_format    = vk::Format{};
     m_extent    = vk::Extent2D{};
-}
-
-bool YalnSwapChain::createImageViews()
-{
-    m_imageViews.clear();
-    m_imageViews.reserve(m_images.size());
-
-    for (const auto& image : m_images)
-    {
-        vk::ImageViewCreateInfo createInfo(
-            {},
-            image,
-            vk::ImageViewType::e2D,
-            m_format,
-            {},
-            { vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1 });
-
-        m_imageViews.emplace_back(m_device->device(), createInfo);
-    }
-
-    return !m_imageViews.empty();
 }
 
 vk::SurfaceFormatKHR YalnSwapChain::chooseSurfaceFormat(const std::vector<vk::SurfaceFormatKHR>& availableFormats)

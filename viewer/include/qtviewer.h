@@ -1,22 +1,27 @@
 #ifndef QTVIEWER_H
 #define QTVIEWER_H
 
-#include <QWidget>
+#include <QWindow>
 #include <QKeyEvent>
 #include <string_view>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QTimer>
-#include <QPaintEvent>
+#include <QExposeEvent>
+#include <QResizeEvent>
 
 #include "yalnview.h"
 
-class QtViewer : public QWidget, public YalnView
+// Qt 渲染表面：QWindow + YalnView。
+// QWindow 是原生窗口，不参与 QWidget backing store / paintEvent，
+// 因此 Vulkan present 与窗口 resize 不会互相擦除背景。
+// 由 YalnMainWin 使用 QWidget::createWindowContainer 嵌入到 Qt 布局中。
+class QtViewer : public QWindow, public YalnView
 {
     Q_OBJECT
 
 public:
-    QtViewer(QWidget* parent = nullptr);
+    explicit QtViewer(QWindow* parent = nullptr);
     virtual ~QtViewer();
 
     // 启动渲染循环
@@ -38,7 +43,7 @@ protected:
     // YalnView 抽象方法实现：用 Qt 的原生窗口句柄创建表面
     virtual bool createSurface() override;
 
-    // Qt 事件处理
+    // Qt 事件处理（QWindow 版本）
     bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
@@ -46,11 +51,12 @@ protected:
     void mouseReleaseEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
-    void paintEvent(QPaintEvent* event) override;
+    void exposeEvent(QExposeEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 private:
     void handleKeyInput(int key, bool pressed);
+    void flushPendingResize();
 
 public:
     // 公共访问方法
@@ -80,6 +86,7 @@ private:
     uint32_t m_frameCount = 0;
     uint32_t m_width = 800;
     uint32_t m_height = 600;
+    bool     m_pendingResize = false;
 };
 
 #endif // QTVIEWER_H

@@ -25,7 +25,9 @@ public:
     YalnSwapChain(const YalnSwapChain&)            = delete;
     YalnSwapChain& operator=(const YalnSwapChain&) = delete;
 
-    bool create(const IYalnDevice& device, const IYalnSurface& surface) override;
+    bool create(const IYalnDevice& device,
+                const IYalnSurface& surface,
+                vk::SwapchainKHR oldSwapchain = nullptr) override;
     void destroy() override;
 
     const vk::raii::SwapchainKHR&           handle()     const override { return m_swapChain; }
@@ -41,8 +43,6 @@ public:
     vk::Extent2D                chooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities) const;
 
 private:
-    bool createImageViews();
-
     const IYalnDevice*  m_device  = nullptr;
     const IYalnSurface* m_surface = nullptr;
 

@@ -264,7 +264,9 @@ class YALN_CORE_EXPORT IYalnSwapChain
 public:
     virtual ~IYalnSwapChain() = default;
 
-    virtual bool create(const IYalnDevice& device, const IYalnSurface& surface) = 0;
+    virtual bool create(const IYalnDevice& device,
+                        const IYalnSurface& surface,
+                        vk::SwapchainKHR oldSwapchain = nullptr) = 0;
     virtual void destroy() = 0;
 
     virtual const vk::raii::SwapchainKHR&   handle()     const = 0;

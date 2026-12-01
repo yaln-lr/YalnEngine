@@ -495,11 +495,11 @@ std::vector<const char*> YalnView::getRequiredInstanceExtensions()
 
 // ======================== 交换链重建 ========================
 
-void YalnView::recreateSwapChain()
+bool YalnView::recreateSwapChain()
 {
     if (!m_initialized)
     {
-        return;
+        return false;
     }
 
     // 零尺寸守卫：窗口最小化/拖出屏幕时表面尺寸为 0，交换链无法合法创建。
@@ -511,12 +511,12 @@ void YalnView::recreateSwapChain()
             m_device->physicalDevice().getSurfaceCapabilitiesKHR(*m_surface->handle());
         if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0)
         {
-            return;
+            return false;
         }
     }
     catch (const std::exception&)
     {
-        return;
+        return false;
     }
 
     try
@@ -524,20 +524,24 @@ void YalnView::recreateSwapChain()
         m_device->waitIdle();
 
         const size_t oldImageCount = m_swapChain->images().size();
+        const vk::SwapchainKHR oldSwapchain =
+            m_swapChain->isValid() ? *m_swapChain->handle() : nullptr;
 
+        // 事务式重建：旧帧缓冲先销毁，避免引用旧图像视图；
+        // 但旧交换链在 create 失败时仍保持有效，失败后重建旧帧缓冲即可回退。
         m_renderPass->destroyFramebuffers();
-        m_swapChain->destroy();
 
-        if (!m_swapChain->create(*m_device, *m_surface))
+        if (!m_swapChain->create(*m_device, *m_surface, oldSwapchain))
         {
-            std::cerr << "[YalnView] Failed to recreate swap chain" << std::endl;
-            return;
+            // 0x0/拖拽瞬间属于正常情况，不打印错误；恢复旧帧缓冲等待重试。
+            (void)m_renderPass->createFramebuffers(*m_device, *m_swapChain);
+            return false;
         }
 
         if (!m_renderPass->createFramebuffers(*m_device, *m_swapChain))
         {
             std::cerr << "[YalnView] Failed to recreate framebuffers" << std::endl;
-            return;
+            return false;
         }
 
         // 仅当图像数量变化时才重建渲染器帧资源（uniform/描述符/命令缓冲/同步对象）。
@@ -545,12 +549,18 @@ void YalnView::recreateSwapChain()
         // 拖拽缩放期间每帧都可能重建，轻量路径（交换链+帧缓冲）才能保持流畅。
         if (m_swapChain->images().size() != oldImageCount)
         {
-            m_renderer->recreate(*m_swapChain, *m_pipeline);
+            if (!m_renderer->recreate(*m_swapChain, *m_pipeline))
+            {
+                std::cerr << "[YalnView] Failed to recreate renderer" << std::endl;
+                return false;
+            }
         }
+        return true;
     }
     catch (const std::exception& e)
     {
         std::cerr << "[YalnView] recreateSwapChain exception: " << e.what() << std::endl;
+        return false;
     }
 }
 
@@ -563,19 +573,33 @@ void YalnView::drawFrame()
         return;
     }
 
+    // 重建失败可能留下空帧缓冲（例如 createFramebuffers 失败）。
+    // 这里主动恢复，避免一直停在 NotReady、窗口只剩背景。
+    if (m_renderPass->framebuffers().empty())
+    {
+        if (!recreateSwapChain() || m_renderPass->framebuffers().empty())
+        {
+            return;
+        }
+    }
+
     try
     {
         auto result = m_renderer->drawFrame(*m_swapChain, *m_pipeline, *m_renderPass, *m_scene, m_camera_ptr);
 
-        // 交换链过期：立即重建并当场重试本帧，保证不跳过呈现——
-        // 若跳帧不画，系统会用窗口底色填充，与正常帧交替即表现为"一闪一闪"。
-        // 重试上限防死循环；重建在图像数量不变时只重建交换链+帧缓冲（轻量）。
-        for (int retry = 0;
-             result == YalnFrameResult::SwapChainOutOfDate && retry < 3;
-             retry++)
+        // 交换链过期：尝试重建并当场补一帧。
+        // 只重试一次：拖拽期间窗口可能连续变化，多次重试会在同一帧里
+        // 反复销毁/创建交换链，反而放大空窗期。
+        if (result == YalnFrameResult::SwapChainOutOfDate)
         {
-            recreateSwapChain();
-            result = m_renderer->drawFrame(*m_swapChain, *m_pipeline, *m_renderPass, *m_scene, m_camera_ptr);
+            if (recreateSwapChain() &&
+                m_swapChain->isValid() &&
+                !m_renderPass->framebuffers().empty())
+            {
+                (void)m_renderer->drawFrame(
+                    *m_swapChain, *m_pipeline, *m_renderPass,
+                    *m_scene, m_camera_ptr);
+            }
         }
     }
     catch (const std::exception& e)

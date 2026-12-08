@@ -224,6 +224,62 @@ void YalnMainWin::onAbout()
         "WhiteAndWire / NormalAndWire</p>");
 }
 
+void YalnMainWin::ensureVillageMaterials()
+{
+    if (m_villageMats.ready)
+    {
+        return;   // 纹理/材质常驻渲染器，重复加载复用
+    }
+
+    auto createTex = [this](const YalnProcTexture& tex) {
+        YalnTextureDesc desc;
+        desc.width         = tex.width;
+        desc.height        = tex.height;
+        desc.pixels        = tex.rgba.data();
+        desc.pixelByteSize = tex.rgba.size();
+        return m_viewer->createTexture(desc);
+    };
+
+    m_villageMats.plaster   = createTex(yalnproc::makePlaster());
+    m_villageMats.roofTiles = createTex(yalnproc::makeRoofTiles());
+    m_villageMats.grass     = createTex(yalnproc::makeGrass());
+    m_villageMats.dirt      = createTex(yalnproc::makeDirt());
+    m_villageMats.wood      = createTex(yalnproc::makeWood());
+    m_villageMats.bark      = createTex(yalnproc::makeBark());
+    m_villageMats.stone     = createTex(yalnproc::makeStone());
+    m_villageMats.water     = createTex(yalnproc::makeWater());
+    m_villageMats.glass     = createTex(yalnproc::makeGlass());
+    m_villageMats.leaf      = createTex(yalnproc::makeLeaf());
+
+    // 材质创建辅助：无效纹理 → 槽 0 白色兜底（观感等同无贴图）
+    auto makeMat = [this](const char* name, YalnTextureHandle tex,
+                          float uvScale, float specStrength, float shininess) {
+        YalnMaterialDesc desc;
+        desc.name             = name;
+        desc.albedoTexture    = tex.valid() ? tex : YALN_WHITE_TEXTURE;
+        desc.uvScale          = uvScale;
+        desc.specularStrength = specStrength;
+        desc.shininess        = shininess;
+        return m_viewer->createMaterial(desc);
+    };
+
+    // uvScale：贴图按面 0..1 映射，大面用高平铺密度；水面高光强、玻璃近镜面
+    m_villageMats.groundMat   = makeMat("village.ground",    m_villageMats.grass,     14.0f, 0.5f, 16.0f);
+    m_villageMats.waterMat    = makeMat("village.water",     m_villageMats.water,      6.0f, 2.5f, 96.0f);
+    m_villageMats.wallMat     = makeMat("village.wall",      m_villageMats.plaster,    2.0f, 0.8f, 24.0f);
+    m_villageMats.roofMat     = makeMat("village.roof",      m_villageMats.roofTiles,  2.0f, 0.8f, 28.0f);
+    m_villageMats.flatRoofMat = makeMat("village.flatRoof",  m_villageMats.stone,      2.0f, 0.8f, 24.0f);
+    m_villageMats.roadMat     = makeMat("village.road",      m_villageMats.dirt,       8.0f, 0.4f, 12.0f);
+    m_villageMats.woodMat     = makeMat("village.wood",      m_villageMats.wood,       2.0f, 0.6f, 20.0f);
+    m_villageMats.barkMat     = makeMat("village.bark",      m_villageMats.bark,       2.0f, 0.4f, 12.0f);
+    m_villageMats.stoneMat    = makeMat("village.stone",     m_villageMats.stone,      3.0f, 0.7f, 20.0f);
+    m_villageMats.glassMat    = makeMat("village.glass",     m_villageMats.glass,      1.0f, 3.0f, 128.0f);
+    m_villageMats.leafMat     = makeMat("village.leaf",      m_villageMats.leaf,       2.0f, 0.5f, 16.0f);
+
+    m_villageMats.ready = true;
+    showStatus(QString::fromUtf8("村庄纹理/材质已就绪"));
+}
+
 void YalnMainWin::onLoadVillage()
 {
     if (!m_viewer->isInitialized())
@@ -234,7 +290,8 @@ void YalnMainWin::onLoadVillage()
 
     m_viewer->device().waitIdle();
 
-    YalnSceneAsset asset = YalnSceneFactory::createVillage();
+    ensureVillageMaterials();
+    YalnSceneAsset asset = YalnSceneFactory::createVillage(&m_villageMats);
     if (!asset.root)
     {
         showStatus("场景构建失败");

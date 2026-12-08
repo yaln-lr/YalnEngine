@@ -128,6 +128,10 @@ public:
     // 便捷扩展：创建材质（句柄用于 YalnDrawable::setMaterial）
     YalnMaterialHandle createMaterial(const YalnMaterialDesc& desc);
 
+    // 便捷扩展：创建 GPU 纹理（RGBA8 内存 → 槽位句柄，用于材质 albedoTexture）。
+    // 纹理随渲染器生命周期管理；槽位已满返回无效句柄。
+    YalnTextureHandle createTexture(const YalnTextureDesc& desc);
+
     vk::Extent2D swapChainExtent() const { return m_swapChain->extent(); }
 
     bool isInitialized() const { return m_initialized; }

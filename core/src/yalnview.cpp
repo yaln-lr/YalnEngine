@@ -184,6 +184,16 @@ YalnMaterialHandle YalnView::createMaterial(const YalnMaterialDesc& desc)
     return m_renderer->materialLibrary()->createMaterial(desc);
 }
 
+YalnTextureHandle YalnView::createTexture(const YalnTextureDesc& desc)
+{
+    if (!m_initialized || m_renderer == nullptr)
+    {
+        std::cerr << "[YalnView] createTexture: 初始化完成后才能创建纹理" << std::endl;
+        return YALN_INVALID_TEXTURE;
+    }
+    return m_renderer->createTexture(desc);
+}
+
 #undef YALN_VIEW_SET_IMPL
 
 // ======================== 初始化编排 ========================

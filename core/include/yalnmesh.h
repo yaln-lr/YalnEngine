@@ -34,26 +34,20 @@ public:
     virtual ~YalnMesh() = default;
 
     // 顶点与索引（YalnScene 据此创建 GPU 缓冲）
-    virtual const std::vector<YalnVertexPC>& getVertices() const = 0;
-    virtual const std::vector<uint32_t>&     getIndices()  const = 0;
+    virtual const std::vector<uint32_t>& getIndices() const = 0;
 
-    // 顶点布局语义。默认 YalnVertexPC；自定义格式的网格覆盖此方法，
-    // 并让管线配置使用相同的 YalnVertexLayout。
+    // 顶点布局语义。默认 YalnVertexPCUv（内置网格格式）；YalnStaticMesh 派生类
+    // 无需覆盖——布局在 setVertices<V>() 时自动跟随数据。
     virtual const YalnVertexLayout& getVertexLayout() const
     {
-        return YalnVertexPC::layout();
+        return YalnVertexPCUv::layout();
     }
 
-    // 类型化顶点数据视图。默认把 getVertices() 当作 YalnVertexPC 数组；
-    // 自定义顶点格式的网格覆盖 vertexView()，并在管线配置中声明对应布局。
+    // 类型化顶点数据视图（data/count/stride）。默认空视图；
+    // 具体网格必须覆盖 vertexView() 提供自己的顶点字节。
     virtual YalnVertexView vertexView() const
     {
-        const auto& vertices = getVertices();
-        return {
-            reinterpret_cast<const std::byte*>(vertices.data()),
-            vertices.size(),
-            sizeof(YalnVertexPC)
-        };
+        return { nullptr, 0, 0 };
     }
 
     // 兼容旧接口：保留但标记弃用倾向。新代码应使用 vertexView()。
@@ -83,10 +77,16 @@ public:
 };
 
 // ============================================================================
-//  YalnStaticMesh —— 通用静态网格实现
+//  YalnStaticMesh —— 通用静态网格实现（数据驱动顶点格式）
 //
-//  CPU 端顶点/索引 + TRS 变换。绝大多数静态网格都可继承它，
-//  子类只需在构造时填充 m_vertices / m_indices（如 YalnCube / YalnSphere）。
+//  顶点以字节缓冲存储，布局在 setVertices<V>() 时自动取自 V::layout()。
+//  顶点类型的单一事实来源 = 类型自身，网格类不硬编码任何顶点格式；
+//  切换顶点格式 = 只改填充处传入的 V（生成代码本来就要跟着变），
+//  网格类/接口零改动。管线 config 引用相同布局 + 着色器输入匹配，
+//  属着色器侧固有的耦合，无法（也不应）由网格消除。
+//
+//  绝大多数静态网格都可继承它，子类在构造时 setVertices + 填索引
+//  （如 YalnCube / YalnSphere / YalnPcnMesh）。
 //  动态网格（每帧改顶点）或 GPU 侧网格可实现 YalnMesh 接口另起炉灶。
 // ============================================================================
 class YALN_CORE_EXPORT YalnStaticMesh : public YalnMesh {
@@ -95,12 +95,28 @@ public:
     virtual ~YalnStaticMesh() = default;
 
     // ---- YalnMesh 接口实现 ----
-    const std::vector<YalnVertexPC>& getVertices() const override { return m_vertices; }
-    const std::vector<uint32_t>&     getIndices()  const override { return m_indices; }
+    const std::vector<uint32_t>& getIndices() const override { return m_indices; }
+    const YalnVertexLayout& getVertexLayout() const override { return *m_layout; }
+    YalnVertexView vertexView() const override
+    {
+        return { m_vertexBytes.data(), m_vertexCount, m_vertexStride };
+    }
     glm::mat4 getModelMatrix() const override;
     bool isValid() const override;
     size_t getCPUMemorySize() const override;
     bool getLocalBounds(glm::vec3& minBounds, glm::vec3& maxBounds) const override;
+
+    // ---- 数据驱动顶点填充：布局跟随数据 ----
+    // V 必须提供 static const YalnVertexLayout& layout()（内置 preset 均满足）。
+    template <class V>
+    void setVertices(const std::vector<V>& vertices)
+    {
+        m_layout       = &V::layout();
+        m_vertexStride = sizeof(V);
+        m_vertexCount  = vertices.size();
+        const auto* first = reinterpret_cast<const std::byte*>(vertices.data());
+        m_vertexBytes.assign(first, first + vertices.size() * sizeof(V));
+    }
 
     // ---- 数据操作 ----
     void clear();
@@ -112,8 +128,11 @@ public:
     glm::vec3 m_scale{1.0f, 1.0f, 1.0f};      // 缩放
 
 protected:
-    std::vector<YalnVertexPC> m_vertices;
-    std::vector<uint32_t>     m_indices;
+    std::vector<std::byte>  m_vertexBytes;                 // 类型无关的顶点字节
+    std::size_t             m_vertexCount  = 0;
+    std::size_t             m_vertexStride = 0;
+    const YalnVertexLayout* m_layout = &YalnVertexPCUv::layout();   // 默认 PCUv
+    std::vector<uint32_t>   m_indices;
 };
 
 // 立方体网格类

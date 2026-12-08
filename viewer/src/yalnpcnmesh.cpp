@@ -1,6 +1,6 @@
 #include "../include/yalnpcnmesh.h"
 
-#include <cmath>
+#include <vector>
 
 namespace
 {
@@ -18,14 +18,17 @@ YalnPcnMesh::YalnPcnMesh(float size, float height)
     };
     const glm::vec3 apex(0.0f, 0.0f, height);
 
-    auto addFace = [this](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c,
-                          const glm::vec3& color)
+    // 本地构建 PCN 顶点（位置 + 颜色 + 法线），一次性交存——布局自动跟随
+    std::vector<YalnVertexPCN> verts;
+
+    auto addFace = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c,
+                       const glm::vec3& color)
     {
         const glm::vec3 n = faceNormal(a, b, c);
-        const std::uint32_t start = static_cast<std::uint32_t>(m_vertices.size());
-        m_vertices.push_back({ a, color, n });
-        m_vertices.push_back({ b, color, n });
-        m_vertices.push_back({ c, color, n });
+        const std::uint32_t start = static_cast<std::uint32_t>(verts.size());
+        verts.push_back({ a, color, n });
+        verts.push_back({ b, color, n });
+        verts.push_back({ c, color, n });
         m_indices.push_back(start);
         m_indices.push_back(start + 1);
         m_indices.push_back(start + 2);
@@ -41,6 +44,8 @@ YalnPcnMesh::YalnPcnMesh(float size, float height)
     }
     addFace(base[0], base[2], base[1], baseColor);
     addFace(base[0], base[3], base[2], baseColor);
+
+    setVertices(verts);
 
     m_min = glm::vec3(-h, -h, 0.0f);
     m_max = glm::vec3(h, h, height);

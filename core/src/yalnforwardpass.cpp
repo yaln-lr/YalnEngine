@@ -186,6 +186,18 @@ void recordMaterialPass(const YalnFrameContext& context,
                 ? entry.material->baseColor()
                 : glm::vec4(1.0f, 1.0f, 1.0f, 1.0f);
 
+            // 材质表面参数：贴图槽位（无效 → 槽 0 白色兜底）+ 高光 + UV 缩放
+            if (entry.material != nullptr)
+            {
+                const YalnMaterialDesc& desc = entry.material->desc();
+                const YalnTextureHandle tex = desc.albedoTexture;
+                constants.params = glm::vec4(
+                    tex.valid() ? static_cast<float>(tex.value()) : 0.0f,
+                    desc.specularStrength,
+                    desc.shininess,
+                    desc.uvScale);
+            }
+
             const vk::PushConstantRange range = pipeline.config().pushConstant;
             const uint32_t bytes = std::min<uint32_t>(range.size,
                                                       sizeof(YalnMaterialPushConstants));

@@ -1,4 +1,5 @@
 #include "../include/yalnscenefactory.h"
+#include "../include/yalnvillagetextures.h"
 
 #include "yalndrawable.h"
 #include "yalnmesh.h"
@@ -32,11 +33,17 @@ T* addLight(YalnSceneAsset& asset)
     return ptr;
 }
 
+// material 有效时为主材质贴上纹理材质（无效 = 默认白色兜底，走槽 0）
 std::unique_ptr<YalnLeafNode> makeLeaf(const std::string& name, YalnMesh* mesh,
-                                       const Eigen::Vector3f& pos)
+                                       const Eigen::Vector3f& pos,
+                                       YalnMaterialHandle material = YALN_INVALID_MATERIAL)
 {
     auto leaf = std::make_unique<YalnLeafNode>(name);
     auto drawable = std::make_unique<YalnMeshDrawable>(mesh);
+    if (material.valid())
+    {
+        drawable->setMaterial(material);
+    }
     drawable->setPosition(pos);
     leaf->attachDrawable(std::move(drawable));
     return leaf;
@@ -50,8 +57,12 @@ YalnSceneAsset YalnSceneFactory::createEmpty()
     return asset;
 }
 
-YalnSceneAsset YalnSceneFactory::createVillage()
+YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
 {
+    // mats 为 nullptr 时全部走默认白色兜底（与旧版观感一致）；纹理材质见
+    // yalnvillagetextures.h / docs/纹理材质系统设计说明.md
+    const YalnVillageMaterials M = mats ? *mats : YalnVillageMaterials{};
+
     YalnSceneAsset asset;
     asset.root = std::make_unique<YalnGroupNode>("Root");
     YalnNode* root = asset.root.get();
@@ -92,13 +103,13 @@ YalnSceneAsset YalnSceneFactory::createVillage()
     YalnSphere*  lampBulbMesh     = addMesh<YalnSphere>(asset, 0.12f, 12, glm::vec3(1.0f, 0.92f, 0.62f));
 
     // ---- 子树工厂：树 = 树干 + 双层球冠 ----
-    auto makeTree = [trunkMesh, canopyMeshA, canopyMeshB](const std::string& name, float scale) {
+    auto makeTree = [trunkMesh, canopyMeshA, canopyMeshB, &M](const std::string& name, float scale) {
         auto tree = std::make_unique<YalnGroupNode>(name);
         tree->setScale(Eigen::Vector3f::Constant(scale));
 
-        auto trunk = makeLeaf(name + ".trunk", trunkMesh, Eigen::Vector3f(0.0f, 0.0f, 0.4f));
-        auto canopyA = makeLeaf(name + ".canopyA", canopyMeshA, Eigen::Vector3f(0.0f, 0.0f, 1.15f));
-        auto canopyB = makeLeaf(name + ".canopyB", canopyMeshB, Eigen::Vector3f(0.12f, -0.08f, 1.5f));
+        auto trunk = makeLeaf(name + ".trunk", trunkMesh, Eigen::Vector3f(0.0f, 0.0f, 0.4f), M.barkMat);
+        auto canopyA = makeLeaf(name + ".canopyA", canopyMeshA, Eigen::Vector3f(0.0f, 0.0f, 1.15f), M.leafMat);
+        auto canopyB = makeLeaf(name + ".canopyB", canopyMeshB, Eigen::Vector3f(0.12f, -0.08f, 1.5f), M.leafMat);
 
         tree->addChild(std::move(trunk));
         tree->addChild(std::move(canopyA));
@@ -108,48 +119,48 @@ YalnSceneAsset YalnSceneFactory::createVillage()
 
     // ---- 子树工厂：房子 = 四面墙 + 门 + 四扇窗 + 屋顶 ----
     auto makeHouse = [wallFrontMesh, wallSideMesh, doorMesh, windowMeshF, windowMeshS,
-                      roofMesh, flatRoofMesh](const std::string& name, bool withFlatRoofOption) {
+                      roofMesh, flatRoofMesh, &M](const std::string& name, bool withFlatRoofOption) {
         auto house = std::make_unique<YalnGroupNode>(name);
         constexpr float kWallH = 1.6f;
 
         auto addLeaf = [&house](const std::string& leafName, YalnMesh* mesh,
-                                const Eigen::Vector3f& pos) {
-            house->addChild(makeLeaf(leafName, mesh, pos));
+                                const Eigen::Vector3f& pos, YalnMaterialHandle material) {
+            house->addChild(makeLeaf(leafName, mesh, pos, material));
         };
 
-        addLeaf(name + ".wallF", wallFrontMesh, Eigen::Vector3f( 0.0f,  -0.925f, kWallH * 0.5f));
-        addLeaf(name + ".wallB", wallFrontMesh, Eigen::Vector3f( 0.0f,   0.925f, kWallH * 0.5f));
-        addLeaf(name + ".wallL", wallSideMesh,  Eigen::Vector3f(-1.125f,  0.0f,  kWallH * 0.5f));
-        addLeaf(name + ".wallR", wallSideMesh,  Eigen::Vector3f( 1.125f,  0.0f,  kWallH * 0.5f));
-        addLeaf(name + ".door",  doorMesh,    Eigen::Vector3f( 0.55f, -0.98f, 0.65f));
-        addLeaf(name + ".winF",  windowMeshF, Eigen::Vector3f(-0.55f, -0.98f, 1.0f));
-        addLeaf(name + ".winB",  windowMeshF, Eigen::Vector3f(-0.55f,  0.98f, 1.0f));
-        addLeaf(name + ".winL",  windowMeshS, Eigen::Vector3f(-1.16f,  0.0f,  1.0f));
-        addLeaf(name + ".winR",  windowMeshS, Eigen::Vector3f( 1.16f,  0.0f,  1.0f));
+        addLeaf(name + ".wallF", wallFrontMesh, Eigen::Vector3f( 0.0f,  -0.925f, kWallH * 0.5f), M.wallMat);
+        addLeaf(name + ".wallB", wallFrontMesh, Eigen::Vector3f( 0.0f,   0.925f, kWallH * 0.5f), M.wallMat);
+        addLeaf(name + ".wallL", wallSideMesh,  Eigen::Vector3f(-1.125f,  0.0f,  kWallH * 0.5f), M.wallMat);
+        addLeaf(name + ".wallR", wallSideMesh,  Eigen::Vector3f( 1.125f,  0.0f,  kWallH * 0.5f), M.wallMat);
+        addLeaf(name + ".door",  doorMesh,    Eigen::Vector3f( 0.55f, -0.98f, 0.65f), M.woodMat);
+        addLeaf(name + ".winF",  windowMeshF, Eigen::Vector3f(-0.55f, -0.98f, 1.0f), M.glassMat);
+        addLeaf(name + ".winB",  windowMeshF, Eigen::Vector3f(-0.55f,  0.98f, 1.0f), M.glassMat);
+        addLeaf(name + ".winL",  windowMeshS, Eigen::Vector3f(-1.16f,  0.0f,  1.0f), M.glassMat);
+        addLeaf(name + ".winR",  windowMeshS, Eigen::Vector3f( 1.16f,  0.0f,  1.0f), M.glassMat);
 
         std::unique_ptr<YalnNode> roof;
         if (withFlatRoofOption)
         {
             auto roofSwitch = std::make_unique<YalnSwitchNode>(name + ".roofStyle");
-            roofSwitch->addChild(makeLeaf(name + ".roofPyramid", roofMesh, Eigen::Vector3f(0.0f, 0.0f, 2.0f)));
-            roofSwitch->addChild(makeLeaf(name + ".roofFlat", flatRoofMesh, Eigen::Vector3f(0.0f, 0.0f, 1.725f)));
+            roofSwitch->addChild(makeLeaf(name + ".roofPyramid", roofMesh, Eigen::Vector3f(0.0f, 0.0f, 2.0f), M.roofMat));
+            roofSwitch->addChild(makeLeaf(name + ".roofFlat", flatRoofMesh, Eigen::Vector3f(0.0f, 0.0f, 1.725f), M.flatRoofMat));
             roofSwitch->setActiveChild(name + ".roofPyramid");
             roof = std::move(roofSwitch);
         }
         else
         {
-            roof = makeLeaf(name + ".roof", roofMesh, Eigen::Vector3f(0.0f, 0.0f, 2.0f));
+            roof = makeLeaf(name + ".roof", roofMesh, Eigen::Vector3f(0.0f, 0.0f, 2.0f), M.roofMat);
         }
         house->addChild(std::move(roof));
         return house;
     };
 
     // ---- 地面 ----
-    root->addChild(makeLeaf("ground", groundMesh, Eigen::Vector3f(0.0f, 0.0f, -0.1f)));
+    root->addChild(makeLeaf("ground", groundMesh, Eigen::Vector3f(0.0f, 0.0f, -0.1f), M.groundMat));
 
     // ---- 十字路 ----
-    root->addChild(makeLeaf("road.ns", roadMeshNS, Eigen::Vector3f(-2.0f, -3.5f, 0.025f)));
-    root->addChild(makeLeaf("road.ew", roadMeshEW, Eigen::Vector3f(0.0f, 1.0f, 0.025f)));
+    root->addChild(makeLeaf("road.ns", roadMeshNS, Eigen::Vector3f(-2.0f, -3.5f, 0.025f), M.roadMat));
+    root->addChild(makeLeaf("road.ew", roadMeshEW, Eigen::Vector3f(0.0f, 1.0f, 0.025f), M.roadMat));
 
     // ---- 河流 + 湖 + 桥 ----
     {
@@ -162,17 +173,17 @@ YalnSceneAsset YalnSceneFactory::createVillage()
         };
         for (size_t i = 0; i < std::size(riverSpans); i++)
         {
-            auto seg = makeLeaf("river" + std::to_string(i + 1), riverMesh, riverSpans[i].first);
+            auto seg = makeLeaf("river" + std::to_string(i + 1), riverMesh, riverSpans[i].first, M.waterMat);
             seg->setEulerRotation(Eigen::Vector3f(0.0f, 0.0f, riverSpans[i].second));
             root->addChild(std::move(seg));
         }
 
         const Eigen::Vector3f lakeCenter(8.0f, -9.0f, 0.02f);
         auto lakeBody = std::make_unique<YalnGroupNode>("lake");
-        lakeBody->addChild(makeLeaf("lake.center", lakeCenterMesh, lakeCenter));
+        lakeBody->addChild(makeLeaf("lake.center", lakeCenterMesh, lakeCenter, M.waterMat));
         for (int i = 0; i < 6; i++)
         {
-            auto seg = makeLeaf("lake.seg" + std::to_string(i + 1), lakeSegMesh, lakeCenter);
+            auto seg = makeLeaf("lake.seg" + std::to_string(i + 1), lakeSegMesh, lakeCenter, M.waterMat);
             seg->setEulerRotation(Eigen::Vector3f(0.0f, 0.0f, glm::radians(30.0f * i)));
             lakeBody->addChild(std::move(seg));
         }
@@ -180,7 +191,7 @@ YalnSceneAsset YalnSceneFactory::createVillage()
 
         auto bridge = std::make_unique<YalnGroupNode>("bridge");
         bridge->setPosition(Eigen::Vector3f(-2.0f, -8.8f, 0.06f));
-        bridge->addChild(makeLeaf("bridge.deck", bridgeMesh, Eigen::Vector3f(0.0f, 0.0f, 0.0f)));
+        bridge->addChild(makeLeaf("bridge.deck", bridgeMesh, Eigen::Vector3f(0.0f, 0.0f, 0.0f), M.woodMat));
 
         const Eigen::Vector3f postOffsets[] = {
             Eigen::Vector3f(-0.70f, -1.30f, 0.19f), Eigen::Vector3f(0.70f, -1.30f, 0.19f),
@@ -188,7 +199,7 @@ YalnSceneAsset YalnSceneFactory::createVillage()
         };
         for (size_t i = 0; i < std::size(postOffsets); i++)
         {
-            bridge->addChild(makeLeaf("bridge.post" + std::to_string(i + 1), bridgePostMesh, postOffsets[i]));
+            bridge->addChild(makeLeaf("bridge.post" + std::to_string(i + 1), bridgePostMesh, postOffsets[i], M.woodMat));
         }
         root->addChild(std::move(bridge));
     }
@@ -224,12 +235,12 @@ YalnSceneAsset YalnSceneFactory::createVillage()
     }
 
     // ---- 山脉 ----
-    auto makeMountain = [mountainMesh, snowCapMesh](const std::string& name,
+    auto makeMountain = [mountainMesh, snowCapMesh, &M](const std::string& name,
                                                     const Eigen::Vector3f& pos, float scale) {
         auto m = std::make_unique<YalnGroupNode>(name);
         m->setPosition(pos);
         m->setScale(Eigen::Vector3f::Constant(scale));
-        m->addChild(makeLeaf(name + ".body", mountainMesh, Eigen::Vector3f(0.0f, 0.0f, 1.6f)));
+        m->addChild(makeLeaf(name + ".body", mountainMesh, Eigen::Vector3f(0.0f, 0.0f, 1.6f), M.stoneMat));
         m->addChild(makeLeaf(name + ".snow", snowCapMesh, Eigen::Vector3f(0.0f, 0.0f, 2.55f)));
         return m;
     };
@@ -289,7 +300,8 @@ YalnSceneAsset YalnSceneFactory::createVillage()
         auto bush = makeLeaf("bush" + std::to_string(i + 1),
                              (i % 2) ? bushMesh2 : bushMesh,
                              Eigen::Vector3f(bushes[i].first.x(), bushes[i].first.y(),
-                                             0.22f * bushes[i].second));
+                                             0.22f * bushes[i].second),
+                             M.leafMat);
         bush->setScale(Eigen::Vector3f::Constant(bushes[i].second));
         root->addChild(std::move(bush));
     }
@@ -306,7 +318,8 @@ YalnSceneAsset YalnSceneFactory::createVillage()
         {
             auto rock = makeLeaf("rock." + std::to_string(i + 1), rockSmallMesh,
                                  Eigen::Vector3f(rockSpots[i].x(), rockSpots[i].y(),
-                                                 0.2f * rockScales[i]));
+                                                 0.2f * rockScales[i]),
+                                 M.stoneMat);
             rock->setScale(Eigen::Vector3f::Constant(rockScales[i]));
             root->addChild(std::move(rock));
         }
@@ -321,8 +334,8 @@ YalnSceneAsset YalnSceneFactory::createVillage()
             const std::string base = "pole" + std::to_string(i + 1);
             auto pole = std::make_unique<YalnGroupNode>(base);
             pole->setPosition(Eigen::Vector3f(poleXs[i], wireY, 0.0f));
-            pole->addChild(makeLeaf(base + ".post", ppoleMesh, Eigen::Vector3f(0.0f, 0.0f, 1.0f)));
-            pole->addChild(makeLeaf(base + ".arm", crossarmMesh, Eigen::Vector3f(0.0f, 0.0f, 1.8f)));
+            pole->addChild(makeLeaf(base + ".post", ppoleMesh, Eigen::Vector3f(0.0f, 0.0f, 1.0f), M.woodMat));
+            pole->addChild(makeLeaf(base + ".arm", crossarmMesh, Eigen::Vector3f(0.0f, 0.0f, 1.8f), M.woodMat));
             root->addChild(std::move(pole));
         }
         for (size_t i = 0; i + 1 < std::size(poleXs); i++)
@@ -373,7 +386,7 @@ YalnSceneAsset YalnSceneFactory::createVillage()
         rockTilt->setAxisAngle(Eigen::Vector3f(0.0f, 1.0f, 0.0f), glm::radians(-18.0f));
         auto rockSize = std::make_unique<YalnScaleNode>("rock.size");
         rockSize->setScaleFactor(Eigen::Vector3f(1.3f, 1.0f, 0.8f));
-        rockSize->addChild(makeLeaf("rock.body", rockMesh, Eigen::Vector3f(0.0f, 0.0f, 0.35f)));
+        rockSize->addChild(makeLeaf("rock.body", rockMesh, Eigen::Vector3f(0.0f, 0.0f, 0.35f), M.stoneMat));
         rockTilt->addChild(std::move(rockSize));
         rock->addChild(std::move(rockTilt));
         root->addChild(std::move(rock));

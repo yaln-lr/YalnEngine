@@ -32,6 +32,7 @@ set(VIEWER_SOURCES
     src/qtviewer.cpp
     src/mainwin.cpp
     src/yalnscenefactory.cpp
+    src/yalnvillagetextures.cpp
     src/yalnmodematerial.cpp
     src/yalnrendermodecontroller.cpp
     src/yalnpcnmesh.cpp
@@ -41,6 +42,7 @@ set(VIEWER_HEADERS
     include/qtviewer.h
     include/mainwin.h
     include/yalnscenefactory.h
+    include/yalnvillagetextures.h
     include/yalnmodematerial.h
     include/yalnrendermodecontroller.h
     include/yalnpcnmesh.h

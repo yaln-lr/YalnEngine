@@ -8,6 +8,7 @@
 
 #include "yalnscenefactory.h"
 #include "yalnrendermodecontroller.h"
+#include "yalnvillagetextures.h"
 
 class YalnPcnMesh;
 
@@ -43,6 +44,7 @@ private:
     void buildUi();
     void connectSignals();
     void applyRenderExtensionDemo();   // 兼容旧的 --demo-render-extension 演示
+    void ensureVillageMaterials();     // 首次加载时创建村庄纹理/材质（幂等）
     void showStatus(const QString& text);
 
 private:
@@ -52,6 +54,9 @@ private:
 
     YalnSceneAsset m_sceneAsset;
     std::unique_ptr<YalnRenderModeController> m_modeController;
+
+    // 村庄纹理/材质句柄（首次创建后常驻渲染器，重复加载复用）
+    YalnVillageMaterials m_villageMats;
 
     // --demo-vertex-pcn 使用的自定义格式网格（必须比 scene 活得久）
     std::unique_ptr<YalnPcnMesh> m_pcnMesh;

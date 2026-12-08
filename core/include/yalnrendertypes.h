@@ -78,14 +78,19 @@ private:
 
 struct YalnPipelineTag;
 struct YalnMaterialTag;
+struct YalnTextureTag;
 
 using YalnPipelineHandle = YalnHandle<YalnPipelineTag>;
 using YalnMaterialHandle = YalnHandle<YalnMaterialTag>;
+using YalnTextureHandle  = YalnHandle<YalnTextureTag>;
 
 inline constexpr YalnPipelineHandle YALN_INVALID_PIPELINE{};
 inline constexpr YalnMaterialHandle YALN_INVALID_MATERIAL{};
+inline constexpr YalnTextureHandle  YALN_INVALID_TEXTURE{};
 inline constexpr YalnPipelineHandle YALN_DEFAULT_PIPELINE{0u};
 inline constexpr YalnMaterialHandle YALN_DEFAULT_MATERIAL{0u};
+// 槽位 0 = 白色兜底纹理：无贴图材质统一走槽 0，描述符数组全部槽位始终有效
+inline constexpr YalnTextureHandle  YALN_WHITE_TEXTURE{0u};
 
 // 逻辑 Pass 的种类。作为位掩码使用：一个绘制项可同时参与多个 Pass。
 enum class YalnPassKind : std::uint32_t
@@ -168,12 +173,15 @@ constexpr std::uint32_t toPassIndex(YalnPassKind kind) noexcept
 
 inline constexpr std::uint32_t YALN_PASS_SLOT_COUNT = 5u;
 
-// 默认前向 Pass 的推常量布局。
+// 默认前向 Pass 的推常量布局（96B）。
 // 必须与 shader/shaders/shader.vert / shader.frag 的 push_constant 块一致。
 struct YALN_CORE_EXPORT YalnMaterialPushConstants
 {
     glm::mat4 world{ 1.0f };
     glm::vec4 baseColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+    // x = 贴图槽位（浮点携带，着色器 int(x+0.5) 还原；0 = 白色兜底）
+    // y = 高光强度  z = 高光指数  w = UV 缩放
+    glm::vec4 params{ 0.0f, 1.0f, 32.0f, 1.0f };
 };
 
 // 把任意平凡可复制对象解释为字节序列（C++17；C++20 可用 std::as_bytes）。

@@ -11,6 +11,7 @@
 #include "yalnframe.h"
 #include "yalnmateriallibrary.h"
 #include "yalnpipelinelibrary.h"
+#include "yalntexture.h"
 
 class IYalnFramePipeline;
 
@@ -86,6 +87,13 @@ public:
     YalnMaterialLibrary&       materials()       { return m_materialLibrary; }
     const YalnMaterialLibrary& materials() const { return m_materialLibrary; }
 
+    // ---- 纹理 ----
+    // 创建 GPU 纹理并分配槽位；已存在的描述符集立即更新对应槽位（下一帧可用）。
+    YalnTextureHandle createTexture(const YalnTextureDesc& desc) override;
+
+    YalnTextureLibrary&       textures()       { return m_textureLibrary; }
+    const YalnTextureLibrary& textures() const { return m_textureLibrary; }
+
 private:
     bool createCommandPool();
     bool createUniformBuffers(const IYalnSwapChain& swapChain);
@@ -94,6 +102,9 @@ private:
     bool createCommandBuffers(const IYalnSwapChain& swapChain);
     bool createSyncObjects(const IYalnSwapChain& swapChain);
     void destroyFrameResources();
+
+    // 把纹理库全部槽位写入现有描述符集的采样器数组 binding（空槽 → 白色兜底）
+    void writeSamplerSlots();
 
     void recordCommandBuffer(vk::CommandBuffer          commandBuffer,
                              uint32_t                   imageIndex,
@@ -111,6 +122,7 @@ private:
 
     YalnPipelineLibrary m_pipelineLibrary;
     YalnMaterialLibrary m_materialLibrary;
+    YalnTextureLibrary  m_textureLibrary;
     std::unique_ptr<IYalnFramePipeline> m_framePipeline;
 
     vk::raii::CommandPool m_commandPool{ nullptr };

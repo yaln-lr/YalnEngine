@@ -249,6 +249,30 @@ const YalnVertexLayout& YalnVertexPCNUv::layout()
     return l;
 }
 
+const YalnVertexLayout& YalnVertexPCUv::layout()
+{
+    static const YalnVertexLayout l = makeSingleStream(sizeof(YalnVertexPCUv), {
+        elem(YalnVertexSemantic::Position, 0, kVec3Format,
+             offsetof(YalnVertexPCUv, pos), sizeof(glm::vec3)),
+        elem(YalnVertexSemantic::Color, 1, kVec3Format,
+             offsetof(YalnVertexPCUv, color), sizeof(glm::vec3)),
+        elem(YalnVertexSemantic::TexCoord, 2, kVec2Format,
+             offsetof(YalnVertexPCUv, uv), sizeof(glm::vec2))
+    });
+    return l;
+}
+
+vk::VertexInputBindingDescription YalnVertexPCUv::getBindingDescription()
+{
+    return layout().toVkBindings().front();
+}
+
+std::array<vk::VertexInputAttributeDescription, 3> YalnVertexPCUv::getAttributeDescriptions()
+{
+    const auto attrs = layout().toVkAttributes();
+    return { attrs[0], attrs[1], attrs[2] };
+}
+
 const YalnVertexLayout& YalnVertexPCNUvT::layout()
 {
     static const YalnVertexLayout l = makeSingleStream(sizeof(YalnVertexPCNUvT), {

@@ -35,6 +35,7 @@
 #include "yalncamera.h"
 #include "yalnbuffer.h"   // YalnGpuMesh 需要缓冲类型
 #include "yalnlight.h"    // 场景级光源
+#include "yalntexture.h"  // 纹理扩展点（YalnTextureDesc / 槽位常量）
 #include "yalnrendertypes.h"
 #include "yalnvertex.h"   // YalnVertexLayout（顶点输入配置）
 
@@ -149,6 +150,8 @@ struct YALN_CORE_EXPORT YalnPipelineConfig {
 struct YALN_CORE_EXPORT YalnRendererConfig {
     uint32_t maxFramesInFlight = 2;
     uint32_t uniformBinding    = 0;
+    // 贴图采样器数组所在 binding（须与管线 descriptorBindings 中的采样器数组一致）
+    uint32_t samplerArrayBinding = 1;
     // 清除色（渲染窗口背景）：天空蓝——空场景与已加载场景共用同一片"天空"
     std::array<float, 4> clearColor = { 0.53f, 0.78f, 0.92f, 1.0f };
 
@@ -501,6 +504,13 @@ public:
 
     virtual const YalnRendererConfig& config() const = 0;
     virtual bool isValid() const = 0;
+
+    // ---- 纹理扩展点：创建 GPU 纹理（槽位模型，详见 docs/纹理材质系统设计说明.md）----
+    // 槽位已满或参数非法返回无效句柄；纹理随渲染器生命周期管理。
+    virtual YalnTextureHandle createTexture([[maybe_unused]] const YalnTextureDesc& desc)
+    {
+        return YALN_INVALID_TEXTURE;
+    }
 
     // ---- 帧级策略与资源库扩展点 ----
     // 默认实现返回 false/nullptr；自定义渲染器可不支持。

@@ -32,6 +32,23 @@ bool YalnRenderer::initialize(const IYalnDevice&        device,
                                      static_cast<uint32_t>(swapChain.images().size()));
 
     if (!createCommandPool())                          return false;
+
+    // 贴图槽位数 vs 设备上限（超出时管线布局创建会失败，提前告警）
+    const auto samplerLimit = device.physicalDevice().getProperties().limits
+                                 .maxPerStageDescriptorSamplers;
+    if (samplerLimit < YALN_MAX_TEXTURE_SLOTS)
+    {
+        std::cerr << "YalnRenderer: 设备 maxPerStageDescriptorSamplers=" << samplerLimit
+                  << " < 贴图槽位数 " << YALN_MAX_TEXTURE_SLOTS << "，贴图管线可能创建失败"
+                  << std::endl;
+    }
+
+    // 槽 0 白色兜底纹理（描述符写入依赖它；须在 createDescriptorSets 之前就绪）
+    if (!m_textureLibrary.ensureWhiteFallback(device, m_commandPool))
+    {
+        return false;
+    }
+
     if (!createUniformBuffers(swapChain))              return false;
     if (!createDescriptorPool(swapChain))              return false;
     if (!createDescriptorSets(swapChain, pipeline))    return false;
@@ -188,8 +205,11 @@ bool YalnRenderer::createDescriptorPool(const IYalnSwapChain& swapChain)
 {
     const uint32_t imageCount = static_cast<uint32_t>(swapChain.images().size());
 
-    const std::array<vk::DescriptorPoolSize, 1> poolSizes = {{
-        { vk::DescriptorType::eUniformBuffer, imageCount }
+    const std::array<vk::DescriptorPoolSize, 2> poolSizes = {{
+        { vk::DescriptorType::eUniformBuffer, imageCount },
+        // 贴图采样器数组：每图像一套描述符集 × YALN_MAX_TEXTURE_SLOTS 槽位
+        { vk::DescriptorType::eCombinedImageSampler,
+          imageCount * YALN_MAX_TEXTURE_SLOTS }
     }};
 
     const vk::DescriptorPoolCreateInfo poolInfo(
@@ -247,7 +267,67 @@ bool YalnRenderer::createDescriptorSets(const IYalnSwapChain& swapChain, const I
         m_device->device().updateDescriptorSets(descriptorWrites, {});
     }
 
+    // 贴图采样器数组（binding = samplerArrayBinding）：所有槽位写入有效纹理
+    writeSamplerSlots();
+
     return true;
+}
+
+void YalnRenderer::writeSamplerSlots()
+{
+    if (m_descriptorSets.empty() || m_textureLibrary.empty())
+    {
+        return;
+    }
+
+    // 每槽位一个 DescriptorImageInfo（空槽 → 槽 0 白色兜底纹理）
+    std::vector<vk::DescriptorImageInfo> imageInfos;
+    imageInfos.reserve(YALN_MAX_TEXTURE_SLOTS);
+    for (uint32_t slot = 0; slot < YALN_MAX_TEXTURE_SLOTS; slot++)
+    {
+        const YalnTexture* texture = m_textureLibrary.textureForSlot(slot);
+        if (texture == nullptr)
+        {
+            return;   // 兜底纹理未就绪（不应发生，initialize 已保证）
+        }
+        imageInfos.push_back(vk::DescriptorImageInfo(
+            *texture->sampler(),
+            *texture->view(),
+            vk::ImageLayout::eShaderReadOnlyOptimal));
+    }
+
+    std::vector<vk::WriteDescriptorSet> writes;
+    writes.reserve(m_descriptorSets.size());
+    for (auto& set : m_descriptorSets)
+    {
+        writes.push_back(vk::WriteDescriptorSet(
+            *set,
+            m_config.samplerArrayBinding, 0,
+            static_cast<uint32_t>(imageInfos.size()),
+            vk::DescriptorType::eCombinedImageSampler,
+            imageInfos.data(),
+            nullptr,
+            nullptr));
+    }
+
+    m_device->device().updateDescriptorSets(writes, {});
+}
+
+YalnTextureHandle YalnRenderer::createTexture(const YalnTextureDesc& desc)
+{
+    if (!m_initialized)
+    {
+        return YALN_INVALID_TEXTURE;
+    }
+
+    const YalnTextureHandle handle =
+        m_textureLibrary.createTexture(*m_device, m_commandPool, desc);
+    if (handle.valid())
+    {
+        // 已存在的描述符集立即更新该槽位（下一帧即可采样）
+        writeSamplerSlots();
+    }
+    return handle;
 }
 
 bool YalnRenderer::createCommandBuffers(const IYalnSwapChain& swapChain)

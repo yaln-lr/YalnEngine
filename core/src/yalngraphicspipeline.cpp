@@ -2,12 +2,15 @@
 #include "../include/yalnshaderprogram.h"
 #include "../include/yalninterfaces.h"
 #include "../include/yalnvertex.h"
+#include "../include/yalntexture.h"
 
 #include <array>
 #include <iostream>
 
 // 默认配置：与既有 shader.vert/frag 匹配
 // UBO（binding 0）：顶点阶段用投影视图矩阵，片段阶段用相机位置 + 灯光 → 两个阶段都可见
+// 采样器数组（binding 1）：片段阶段贴图采样，槽位经推常量 params.x 索引
+// （数组大小 YALN_MAX_TEXTURE_SLOTS 必须与 shader.frag 的 u_albedo[N] 一致）
 YalnPipelineConfig YalnPipelineConfig::makeDefault()
 {
     YalnPipelineConfig config;
@@ -18,6 +21,12 @@ YalnPipelineConfig YalnPipelineConfig::makeDefault()
         vk::DescriptorType::eUniformBuffer,
         1,
         vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+        nullptr));
+    config.descriptorBindings.push_back(vk::DescriptorSetLayoutBinding(
+        1,
+        vk::DescriptorType::eCombinedImageSampler,
+        YALN_MAX_TEXTURE_SLOTS,
+        vk::ShaderStageFlagBits::eFragment,
         nullptr));
     return config;
 }
@@ -54,13 +63,13 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
     // ---- 着色器阶段（由着色器程序提供，与加载来源解耦）----
     const std::vector<vk::PipelineShaderStageCreateInfo> shaderStages = shaderProgram.stageInfos();
 
-    // 顶点输入优先级：vertexLayout（语义化） > vertexBindings/Attributes（兼容） > 默认 PC。
+    // 顶点输入优先级：vertexLayout（语义化） > vertexBindings/Attributes（兼容） > 默认 PCUv。
     // 转换后的 vector 保存在本函数内，足以覆盖管线创建调用期。
     std::vector<vk::VertexInputBindingDescription> layoutBindings;
     std::vector<vk::VertexInputAttributeDescription> layoutAttributes;
 
-    const auto defaultBinding    = YalnVertexPC::getBindingDescription();
-    const auto defaultAttributes = YalnVertexPC::getAttributeDescriptions();
+    const auto defaultBinding    = YalnVertexPCUv::getBindingDescription();
+    const auto defaultAttributes = YalnVertexPCUv::getAttributeDescriptions();
 
     const vk::VertexInputBindingDescription* bindingDescription = &defaultBinding;
     std::uint32_t bindingCount = 1u;

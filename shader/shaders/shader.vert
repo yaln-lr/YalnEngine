@@ -4,11 +4,15 @@
 layout(location = 0) in vec3 inPosition;
 // 顶点颜色
 layout(location = 1) in vec3 inColor;
+// 顶点 UV（纹理材质，与 YalnVertexPCUv 的 TexCoord 语义对应）
+layout(location = 2) in vec2 inUV;
 
 // 输出颜色到片段着色器
 layout(location = 0) out vec3 fragColor;
 // 输出世界坐标（片段着色器计算法线/光照方向用）
 layout(location = 1) out vec3 worldPos;
+// 输出 UV（贴图采样用，材质 params.w 缩放在片段侧做）
+layout(location = 2) out vec2 fragUV;
 
 // 光源的 GPU 表示（必须与 core/include/yalnlight.h 的 YalnGPULight 一致）
 struct Light {
@@ -31,6 +35,8 @@ layout(binding = 0) uniform UniformBufferObject {
 layout(push_constant) uniform PushConstants {
     mat4 model;
     vec4 base_color;
+    // x=贴图槽位 y=高光强度 z=高光指数 w=UV 缩放
+    vec4 params;
 } pc;
 
 void main() {
@@ -38,4 +44,5 @@ void main() {
     gl_Position = ubo.proj_view_mat * world;
     fragColor = inColor;
     worldPos = world.xyz;
+    fragUV = inUV;
 }

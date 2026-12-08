@@ -14,8 +14,8 @@
 //  YalnMaterialDesc / YalnMaterial —— 材质描述与实例
 //
 //  材质不是 PSO：它引用管线（可按 Pass 分别引用），并携带材质参数。
-//  当前默认前向 Pass 使用 baseColor 作为乘色；后续可扩展贴图、
-//  粗糙度、金属度、描述符集等参数而不改变绘制项结构。
+//  默认前向 Pass：albedo = 贴图(u_albedo[params.x]) × 顶点色 × baseColor，
+//  高光参数经推常量 params 传入（详见 docs/纹理材质系统设计说明.md）。
 //
 //  passPipelines 按 YalnPassKind 的固定槽位保存：
 //    [0]=Shadow [1]=Opaque [2]=Transparent [3]=Outline [4]=PostProcess
@@ -33,6 +33,12 @@ struct YALN_CORE_EXPORT YalnMaterialDesc
     // 强类型句柄默认构造即无效，无需逐个写 YALN_INVALID_PIPELINE。
     std::array<YalnPipelineHandle, YALN_PASS_SLOT_COUNT> passPipelines{};
 
+    // ---- 纹理与表面参数（默认前向 Pass 消费；无效句柄 = 槽 0 白色兜底）----
+    YalnTextureHandle albedoTexture{};     // 漫反射贴图槽位
+    float             specularStrength = 1.0f;   // 高光强度倍率
+    float             shininess        = 32.0f;  // Blinn-Phong 高光指数
+    float             uvScale          = 1.0f;   // UV 缩放（贴图平铺密度）
+
     // 为某个 Pass 指定专用管线（例如 Opaque 用 PBR、Shadow 用深度管线）
     void setPipeline(YalnPassKind pass, YalnPipelineHandle pipeline);
 };
@@ -45,9 +51,11 @@ public:
     const YalnMaterialDesc& desc() const { return m_desc; }
     const glm::vec4&        baseColor() const { return m_desc.baseColor; }
     YalnPassMask            passMask() const { return m_desc.passMask; }
+    YalnTextureHandle       albedoTexture() const { return m_desc.albedoTexture; }
 
-    // 运行期更新材质参数（下一帧生效；当前仅 baseColor）
+    // 运行期更新材质参数（下一帧生效）
     void setBaseColor(const glm::vec4& color) { m_desc.baseColor = color; }
+    void setAlbedoTexture(YalnTextureHandle texture) { m_desc.albedoTexture = texture; }
 
     YalnPipelineHandle pipelineForPass(YalnPassKind pass) const;
 

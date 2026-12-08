@@ -19,6 +19,7 @@ set(YALN_CORE_SRCS
     ./src/yalnrenderer.cpp         # 命令缓冲 / 同步 / UBO / 描述符 / drawFrame
     ./src/yalnpipelinelibrary.cpp  # PSO 注册表
     ./src/yalnmateriallibrary.cpp  # 材质注册表
+    ./src/yalntexture.cpp          # GPU 纹理资源 + 纹理注册表（槽位模型）
     ./src/yalnforwardpass.cpp      # 默认前向 Opaque Pass
     ./src/yalnforwardpipeline.cpp  # 默认 Forward 整帧策略
 
@@ -52,6 +53,7 @@ set(YALN_CORE_HDRS
     ./include/yalnrendertypes.h
     ./include/yalnpipelinelibrary.h
     ./include/yalnmateriallibrary.h
+    ./include/yalntexture.h          # GPU 纹理资源 + 纹理注册表（槽位模型）
     ./include/yalnframe.h
     ./include/yalnforwardpass.h
     ./include/yalnforwardpipeline.h

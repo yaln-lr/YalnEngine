@@ -168,6 +168,18 @@ struct YALN_CORE_EXPORT YalnVertexPCNUv
     static const YalnVertexLayout& layout();
 };
 
+// 位置 + 颜色 + UV（纹理材质默认格式；32B，法线走屏幕空间导数平面着色）
+struct YALN_CORE_EXPORT YalnVertexPCUv
+{
+    glm::vec3 pos;
+    glm::vec3 color;
+    glm::vec2 uv;
+
+    static const YalnVertexLayout& layout();
+    static vk::VertexInputBindingDescription getBindingDescription();
+    static std::array<vk::VertexInputAttributeDescription, 3> getAttributeDescriptions();
+};
+
 // 位置 + 颜色 + 法线 + UV + 切线（切线空间法线贴图）
 struct YALN_CORE_EXPORT YalnVertexPCNUvT
 {

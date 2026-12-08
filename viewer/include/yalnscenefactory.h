@@ -7,6 +7,7 @@
 #include "yalnmesh.h"
 #include "yalnlight.h"
 #include "yalnnode.h"
+#include "yalnvillagetextures.h"
 
 // ============================================================================
 //  YalnSceneAsset —— 工厂产出物
@@ -34,7 +35,9 @@ struct YalnSceneAsset
 class YalnSceneFactory
 {
 public:
-    static YalnSceneAsset createVillage();
+    // mats 非空时为各部位 drawable 挂纹理材质（见 yalnvillagetextures.h）；
+    // 为 nullptr 时走默认白色兜底（与无纹理时代观感一致）
+    static YalnSceneAsset createVillage(const YalnVillageMaterials* mats = nullptr);
     static YalnSceneAsset createEmpty();
 };
 

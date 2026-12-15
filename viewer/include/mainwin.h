@@ -52,14 +52,12 @@ private:
     QLabel*    m_statusLabel = nullptr;
     QActionGroup* m_modeGroup = nullptr;
 
-    YalnSceneAsset m_sceneAsset;
     std::unique_ptr<YalnRenderModeController> m_modeController;
 
     // 村庄纹理/材质句柄（首次创建后常驻渲染器，重复加载复用）
     YalnVillageMaterials m_villageMats;
 
-    // --demo-vertex-pcn 使用的自定义格式网格（必须比 scene 活得久）
-    std::unique_ptr<YalnPcnMesh> m_pcnMesh;
+    // --demo-vertex-pcn 的自定义着色器程序（网格已注册到 YalnView 的网格库）
     std::unique_ptr<YalnSpirvShaderProgram> m_pcnProgram;
 
     QElapsedTimer m_fpsTimer;

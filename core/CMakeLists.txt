@@ -3,6 +3,7 @@ project(yaln_core VERSION 1.0.0 LANGUAGES CXX)
 set(YALN_CORE_SRCS
     # ---- 门面 ----
     ./src/yalnview.cpp
+    ./src/yalnconfigvalidator.cpp
 
     # ---- 基础设施 ----
     ./src/yalnvulkaninstance.cpp   # 实例 / 校验层 / 调试信使
@@ -15,8 +16,12 @@ set(YALN_CORE_SRCS
 
     # ---- 数据与渲染循环 ----
     ./src/yalnbuffer.cpp           # 缓冲 + 显存
-    ./src/yalnscene.cpp            # 场景（网格容器 + GPU 缓冲）
+    ./src/yalndrawable.cpp         # 绘制项（库+句柄解析网格）
+    ./src/yalnmeshlibrary.cpp      # 网格资源注册表
+    ./src/yalnscene.cpp            # 场景图（纯 CPU：节点树 + 实例收集）
+    ./src/yalnrenderworld.cpp      # 渲染世界（网格 GPU 驻留 + 绘制项生成）
     ./src/yalnrenderer.cpp         # 命令缓冲 / 同步 / UBO / 描述符 / drawFrame
+    ./src/yalnrenderresources.cpp  # 应用级资源聚合（PSO / 材质 / 纹理）
     ./src/yalnpipelinelibrary.cpp  # PSO 注册表
     ./src/yalnmateriallibrary.cpp  # 材质注册表
     ./src/yalntexture.cpp          # GPU 纹理资源 + 纹理注册表（槽位模型）
@@ -25,7 +30,6 @@ set(YALN_CORE_SRCS
 
     # ---- 其它 ----
     ./src/yalnvertex.cpp
-    ./src/event.cpp
     ./src/yalncamera.cpp
     ./src/yalnperspectivecamera.cpp
     ./src/yalnorthocamera.cpp        # 正交投影相机
@@ -38,6 +42,7 @@ set(YALN_CORE_SRCS
 )
 set(YALN_CORE_HDRS
     ./include/yalnview.h
+    ./include/yalnconfigvalidator.h
 
     ./include/yalnvulkaninstance.h
     ./include/yalnsurface.h
@@ -49,7 +54,9 @@ set(YALN_CORE_HDRS
 
     ./include/yalnbuffer.h
     ./include/yalnscene.h
+    ./include/yalnrenderworld.h
     ./include/yalnrenderer.h
+    ./include/yalnrenderresources.h
     ./include/yalnrendertypes.h
     ./include/yalnpipelinelibrary.h
     ./include/yalnmateriallibrary.h
@@ -59,7 +66,7 @@ set(YALN_CORE_HDRS
     ./include/yalnforwardpipeline.h
 
     ./include/yalnvertex.h
-    ./include/event.h
+    ./include/yalnlog.h
     ./include/yalncamera.h
     ./include/yalnperspectivecamera.h
     ./include/yalnorthocamera.h
@@ -71,6 +78,7 @@ set(YALN_CORE_HDRS
     ./include/yalnmath.h             # Eigen 四元数 ↔ glm 桥接
     ./include/yalnlight.h            # 灯光系统（四类光源 + GPU 打包）
     ./include/yalndrawable.h
+    ./include/yalnmeshlibrary.h
     ./include/yalnnode.h
     ./include/yalnmesh.h
 )

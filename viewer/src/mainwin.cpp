@@ -19,6 +19,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include "yalndrawable.h"
 #include "yalnlight.h"
 #include "yalnnode.h"
 #include "yalnpcnmesh.h"
@@ -41,11 +42,11 @@ YalnMainWin::YalnMainWin(QWidget* parent)
 
 YalnMainWin::~YalnMainWin()
 {
-    // 先清空场景树（内部会 waitIdle），断开 drawable 对网格裸指针的引用，
-    // 再让 m_sceneAsset 中的网格析构，避免悬空。
+    // 网格所有权已在 YalnMeshLibrary（随渲染器销毁），场景树只持句柄，
+    // 因此不再需要"先清场景再销毁网格"的顺序约定。
     if (m_viewer != nullptr && m_viewer->isInitialized())
     {
-        m_viewer->clearMeshes();
+        m_viewer->clearScene();
     }
 }
 
@@ -288,23 +289,31 @@ void YalnMainWin::onLoadVillage()
         return;
     }
 
-    m_viewer->device().waitIdle();
+    // 重置场景（waitIdle + 释放旧 GPU 缓冲）；随后清空网格库——
+    // 此刻旧场景树已销毁，不存在仍引用旧网格的绘制项。
+    m_viewer->clearScene();
+
+    YalnMeshLibrary* meshes = m_viewer->meshLibrary();
+    if (meshes == nullptr)
+    {
+        showStatus("网格库不可用");
+        return;
+    }
+    meshes->clear();
 
     ensureVillageMaterials();
-    YalnSceneAsset asset = YalnSceneFactory::createVillage(&m_villageMats);
+    YalnSceneAsset asset = YalnSceneFactory::createVillage(*meshes, &m_villageMats);
     if (!asset.root)
     {
         showStatus("场景构建失败");
         return;
     }
 
-    m_viewer->scene().clear();
     m_viewer->scene().setRoot(std::move(asset.root));
     for (auto& light : asset.lights)
     {
         m_viewer->scene().addLight(std::move(light));
     }
-    m_sceneAsset = std::move(asset);
 
     if (!m_viewer->rebuildScene())
     {
@@ -373,8 +382,13 @@ void YalnMainWin::onDemoVertexPcn()
         return;
     }
 
-    // 2. 创建 PCN 网格（自定义顶点格式）
-    m_pcnMesh = std::make_unique<YalnPcnMesh>(2.0f, 3.0f);
+    // 2. 注册 PCN 网格（自定义顶点格式）到网格库
+    const YalnMeshHandle pcnMesh = m_viewer->createMesh(std::make_unique<YalnPcnMesh>(2.0f, 3.0f));
+    if (pcnMesh == YALN_INVALID_MESH)
+    {
+        showStatus("PCN 网格注册失败");
+        return;
+    }
 
     // 3. 自定义 shader program（location 0=pos 1=color 2=normal）
     m_pcnProgram = std::make_unique<YalnSpirvShaderProgram>(
@@ -406,26 +420,18 @@ void YalnMainWin::onDemoVertexPcn()
         return;
     }
 
-    // 5. 上传网格并挂到场景（等待设备空闲后重建 GPU 缓冲）
-    m_viewer->device().waitIdle();
-    m_viewer->scene().addMesh(m_pcnMesh.get());
+    // 5. 挂到场景树：具名叶子节点 + 绘制项（材质随绘制项一起设置）
+    auto leaf = std::make_unique<YalnLeafNode>("pcnDemo");
+    auto drawable = std::make_unique<YalnMeshDrawable>(*m_viewer->meshLibrary(), pcnMesh);
+    drawable->setMaterial(material);
+    leaf->attachDrawable(std::move(drawable));
+    m_viewer->scene().root()->addChild(std::move(leaf));
+
+    // 6. 上传网格 GPU 缓冲（rebuildScene 内部会先等待设备空闲）
     if (!m_viewer->rebuildScene())
     {
         showStatus("PCN 网格上传失败");
         return;
-    }
-
-    // 6. 给刚加入的网格节点设置材质（根节点最后一个 drawable）
-    //    addMesh 挂到根节点，用递归设置会把整棵树都改成 PCN 材质，
-    //    所以只找名字定位：addMesh 未命名，这里用 drawable 数定位较麻烦，
-    //    改为直接遍历根节点 drawables 的最后一个。
-    YalnNode* root = m_viewer->scene().root();
-    for (const auto& drawable : root->drawables())
-    {
-        if (drawable != nullptr && drawable->mesh() == m_pcnMesh.get())
-        {
-            drawable->setMaterial(material);
-        }
     }
 
     m_modeController->refreshScene();
@@ -484,7 +490,7 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
         new YalnPerspectiveCamera(45.0f, aspect, 0.1f, 100.0f));
     camera->setPosition(glm::vec3(16.0f, -18.0f, 14.0f));
     camera->setTarget(glm::vec3(0.0f, 0.0f, 1.0f));
-    m_viewer->setCameta(camera);
+    m_viewer->setCamera(camera);
 
     // ---- 模式控制器（初始化后创建，才能注册线框 PSO）----
     m_modeController = std::make_unique<YalnRenderModeController>(*m_viewer);

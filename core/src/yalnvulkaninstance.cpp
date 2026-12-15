@@ -1,3 +1,4 @@
+#include "../include/yalnlog.h"
 #include "../include/yalnvulkaninstance.h"
 
 #include <iostream>
@@ -16,7 +17,7 @@ VKAPI_ATTR uint32_t VKAPI_CALL YalnVulkanInstance::debugMessageFunc(
     vk::DebugUtilsMessengerCallbackDataEXT const * pCallbackData,
     void *                                         /*pUserData*/)
 {
-    std::cerr << "validation layer: " << pCallbackData->pMessage << std::endl;
+    YalnLog::error() << "validation layer: " << pCallbackData->pMessage << std::endl;
     return VK_FALSE;
 }
 
@@ -62,7 +63,7 @@ bool YalnVulkanInstance::create(std::string_view applicationName,
     bool useValidation = YALN_ENABLE_VALIDATION_LAYER;
     if (useValidation && !checkValidationLayerSupport())
     {
-        std::cerr << "Validation layer requested, but not available - "
+        YalnLog::error() << "Validation layer requested, but not available - "
                      "continuing without validation" << std::endl;
         useValidation = false;
     }
@@ -96,7 +97,7 @@ bool YalnVulkanInstance::create(std::string_view applicationName,
     }
     catch (vk::SystemError& e)
     {
-        std::cerr << "Failed to create instance: " << e.what() << std::endl;
+        YalnLog::error() << "Failed to create instance: " << e.what() << std::endl;
         return false;
     }
 

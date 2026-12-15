@@ -32,8 +32,10 @@ struct YALN_CORE_EXPORT YalnFrameContext
 
     const IYalnSwapChain*  swapChain  = nullptr;
     const IYalnRenderPass* renderPass = nullptr;
-    const IYalnScene*      scene      = nullptr;
     const YalnCamera*      camera     = nullptr;
+
+    // 本帧绘制项（由 YalnRenderWorld::buildFrame 生成，已绑定 GPU 缓冲）
+    const std::vector<YalnDrawItem>* drawItems = nullptr;
 
     const YalnRendererConfig* rendererConfig = nullptr;
     const YalnPipelineLibrary* pipelines     = nullptr;

@@ -180,6 +180,13 @@ struct YALN_CORE_EXPORT YalnVertexPCUv
     static std::array<vk::VertexInputAttributeDescription, 3> getAttributeDescriptions();
 };
 
+// 默认前向顶点格式的单一事实来源。
+// 网格基类兜底、管线默认顶点输入都引用这里；切换默认格式只改这一处。
+[[nodiscard]] inline const YalnVertexLayout& defaultForwardVertexLayout()
+{
+    return YalnVertexPCUv::layout();
+}
+
 // 位置 + 颜色 + 法线 + UV + 切线（切线空间法线贴图）
 struct YALN_CORE_EXPORT YalnVertexPCNUvT
 {

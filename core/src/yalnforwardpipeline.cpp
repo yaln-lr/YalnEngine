@@ -1,3 +1,4 @@
+#include "../include/yalnlog.h"
 #include "../include/yalnforwardpipeline.h"
 #include "../include/yalnforwardpass.h"
 #include "../include/yalninterfaces.h"
@@ -24,7 +25,7 @@ bool YalnForwardFramePipeline::initialize(const IYalnDevice& device,
     {
         if (pass != nullptr && !pass->initialize(device, swapChain))
         {
-            std::cerr << "[YalnForwardFramePipeline] Pass 初始化失败: "
+            YalnLog::error() << "[YalnForwardFramePipeline] Pass 初始化失败: "
                       << pass->name() << std::endl;
             return false;
         }
@@ -53,7 +54,7 @@ bool YalnForwardFramePipeline::recreate(const IYalnSwapChain& swapChain)
     {
         if (pass != nullptr && !pass->recreate(swapChain))
         {
-            std::cerr << "[YalnForwardFramePipeline] Pass 重建失败: "
+            YalnLog::error() << "[YalnForwardFramePipeline] Pass 重建失败: "
                       << pass->name() << std::endl;
             return false;
         }
@@ -126,7 +127,7 @@ void YalnForwardFramePipeline::addPass(std::unique_ptr<IYalnFramePass> pass)
     {
         if (!pass->initialize(*m_device, *m_swapChain))
         {
-            std::cerr << "[YalnForwardFramePipeline] 新增 Pass 初始化失败，已忽略: "
+            YalnLog::error() << "[YalnForwardFramePipeline] 新增 Pass 初始化失败，已忽略: "
                       << pass->name() << std::endl;
             return;
         }

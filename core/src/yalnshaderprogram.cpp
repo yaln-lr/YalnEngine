@@ -1,3 +1,4 @@
+#include "../include/yalnlog.h"
 #include "../include/yalnshaderprogram.h"
 #include "../include/yalnshader.h"
 #include "../include/yalninterfaces.h"
@@ -26,13 +27,13 @@ bool YalnSpirvShaderProgram::addShader(std::unique_ptr<IYalnShader> shader)
 {
     if (shader == nullptr)
     {
-        std::cerr << "[YalnSpirvShaderProgram] addShader: 不能添加空着色器" << std::endl;
+        YalnLog::error() << "[YalnSpirvShaderProgram] addShader: 不能添加空着色器" << std::endl;
         return false;
     }
 
     if (m_loaded)
     {
-        std::cerr << "[YalnSpirvShaderProgram] 程序已加载，添加新着色器后需重新 load()" << std::endl;
+        YalnLog::error() << "[YalnSpirvShaderProgram] 程序已加载，添加新着色器后需重新 load()" << std::endl;
         return false;
     }
 
@@ -41,7 +42,7 @@ bool YalnSpirvShaderProgram::addShader(std::unique_ptr<IYalnShader> shader)
     {
         if (existing->stage() == shader->stage())
         {
-            std::cerr << "[YalnSpirvShaderProgram] 阶段 " << toString(shader->stage())
+            YalnLog::error() << "[YalnSpirvShaderProgram] 阶段 " << toString(shader->stage())
                       << " 已存在，不能重复添加" << std::endl;
             return false;
         }
@@ -64,7 +65,7 @@ bool YalnSpirvShaderProgram::load(const IYalnDevice& device)
     {
         for (const std::string& problem : problems)
         {
-            std::cerr << "[YalnSpirvShaderProgram] 校验失败: " << problem << std::endl;
+            YalnLog::error() << "[YalnSpirvShaderProgram] 校验失败: " << problem << std::endl;
         }
         return false;
     }

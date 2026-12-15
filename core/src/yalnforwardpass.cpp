@@ -31,12 +31,14 @@ void recordMaterialPass(const YalnFrameContext& context,
                         YalnPassKind           pass,
                         MaterialSource         source)
 {
-    if (context.commandBuffer == VK_NULL_HANDLE || context.scene == nullptr)
+    if (context.commandBuffer == VK_NULL_HANDLE || context.drawItems == nullptr)
     {
         return;
     }
 
-    std::vector<ResolvedItem> resolved;
+    // 复用缓冲：录制是单线程的，thread_local 避免每帧重新分配
+    static thread_local std::vector<ResolvedItem> resolved;
+    resolved.clear();
 
     auto resolve = [&](const YalnDrawItem& item, YalnMaterialHandle handle)
     {
@@ -106,7 +108,7 @@ void recordMaterialPass(const YalnFrameContext& context,
         resolved.push_back(entry);
     };
 
-    for (const YalnDrawItem& item : context.scene->drawItems())
+    for (const YalnDrawItem& item : *context.drawItems)
     {
         if (source == MaterialSource::Primary)
         {
@@ -114,9 +116,9 @@ void recordMaterialPass(const YalnFrameContext& context,
         }
         else
         {
-            for (const YalnMaterialHandle handle : item.overlayMaterials)
+            for (std::uint8_t i = 0; i < item.overlayCount; ++i)
             {
-                resolve(item, handle);
+                resolve(item, item.overlayMaterials[i]);
             }
         }
     }

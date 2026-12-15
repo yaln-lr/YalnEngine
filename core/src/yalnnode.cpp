@@ -1,3 +1,4 @@
+#include "../include/yalnlog.h"
 #include "../include/yalnnode.h"
 
 #include <algorithm>
@@ -21,27 +22,27 @@ bool YalnNode::addChild(std::unique_ptr<YalnNode> child)
 {
     if (child == nullptr)
     {
-        std::cerr << "[YalnNode:" << m_name << "] addChild: 不能添加空节点" << std::endl;
+        YalnLog::error() << "[YalnNode:" << m_name << "] addChild: 不能添加空节点" << std::endl;
         return false;
     }
 
     if (!acceptsChildren())
     {
-        std::cerr << "[YalnNode:" << m_name << "] 叶子节点只能包含可绘制对象，"
+        YalnLog::error() << "[YalnNode:" << m_name << "] 叶子节点只能包含可绘制对象，"
                   << "拒绝子节点 \"" << child->name() << "\"" << std::endl;
         return false;
     }
 
     if (child.get() == this)
     {
-        std::cerr << "[YalnNode:" << m_name << "] addChild: 不能把节点挂到自己下面" << std::endl;
+        YalnLog::error() << "[YalnNode:" << m_name << "] addChild: 不能把节点挂到自己下面" << std::endl;
         return false;
     }
 
     // 同名子节点拒绝：find/removeChild 依赖名字唯一
     if (find(child->name()) != nullptr)
     {
-        std::cerr << "[YalnNode:" << m_name << "] 子树中已存在同名节点 \""
+        YalnLog::error() << "[YalnNode:" << m_name << "] 子树中已存在同名节点 \""
                   << child->name() << "\"，拒绝添加" << std::endl;
         return false;
     }
@@ -69,13 +70,13 @@ bool YalnNode::attachDrawable(std::unique_ptr<YalnDrawable> drawable)
 {
     if (drawable == nullptr)
     {
-        std::cerr << "[YalnNode:" << m_name << "] attachDrawable: 不能添加空绘制项" << std::endl;
+        YalnLog::error() << "[YalnNode:" << m_name << "] attachDrawable: 不能添加空绘制项" << std::endl;
         return false;
     }
 
     if (!acceptsDrawables())
     {
-        std::cerr << "[YalnNode:" << m_name << "] 组节点只能包含子节点，拒绝绘制项" << std::endl;
+        YalnLog::error() << "[YalnNode:" << m_name << "] 组节点只能包含子节点，拒绝绘制项" << std::endl;
         return false;
     }
 
@@ -192,7 +193,7 @@ bool YalnSwitchNode::setActiveChild(int index)
 {
     if (index != -1 && (index < 0 || static_cast<size_t>(index) >= m_children.size()))
     {
-        std::cerr << "[YalnSwitchNode:" << m_name << "] 激活下标越界 (" << index
+        YalnLog::error() << "[YalnSwitchNode:" << m_name << "] 激活下标越界 (" << index
                   << "，共 " << m_children.size() << " 个子节点)" << std::endl;
         return false;
     }
@@ -210,7 +211,7 @@ bool YalnSwitchNode::setActiveChild(const std::string& name)
             return true;
         }
     }
-    std::cerr << "[YalnSwitchNode:" << m_name << "] 找不到子节点 \"" << name << "\"" << std::endl;
+    YalnLog::error() << "[YalnSwitchNode:" << m_name << "] 找不到子节点 \"" << name << "\"" << std::endl;
     return false;
 }
 

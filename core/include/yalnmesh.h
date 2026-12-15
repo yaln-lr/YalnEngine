@@ -36,11 +36,11 @@ public:
     // 顶点与索引（YalnScene 据此创建 GPU 缓冲）
     virtual const std::vector<uint32_t>& getIndices() const = 0;
 
-    // 顶点布局语义。默认 YalnVertexPCUv（内置网格格式）；YalnStaticMesh 派生类
-    // 无需覆盖——布局在 setVertices<V>() 时自动跟随数据。
+    // 顶点布局语义。默认取 defaultForwardVertexLayout()（内置网格兜底）；
+    // YalnStaticMesh 派生类无需覆盖——布局在 setVertices<V>() 时自动跟随数据。
     virtual const YalnVertexLayout& getVertexLayout() const
     {
-        return YalnVertexPCUv::layout();
+        return defaultForwardVertexLayout();
     }
 
     // 类型化顶点数据视图（data/count/stride）。默认空视图；
@@ -49,14 +49,6 @@ public:
     {
         return { nullptr, 0, 0 };
     }
-
-    // 兼容旧接口：保留但标记弃用倾向。新代码应使用 vertexView()。
-    virtual const void* getVertexData() const
-    {
-        return vertexView().data;
-    }
-    virtual size_t getVertexStride() const { return vertexView().stride; }
-    virtual size_t getVertexCount()  const { return vertexView().count; }
 
     // 模型矩阵（YalnRenderer 每帧经 Push Constants 上传）
     virtual glm::mat4 getModelMatrix() const = 0;
@@ -131,7 +123,7 @@ protected:
     std::vector<std::byte>  m_vertexBytes;                 // 类型无关的顶点字节
     std::size_t             m_vertexCount  = 0;
     std::size_t             m_vertexStride = 0;
-    const YalnVertexLayout* m_layout = &YalnVertexPCUv::layout();   // 默认 PCUv
+    const YalnVertexLayout* m_layout = &defaultForwardVertexLayout(); // 默认前向格式
     std::vector<uint32_t>   m_indices;
 };
 

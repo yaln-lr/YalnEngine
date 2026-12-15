@@ -9,9 +9,7 @@
 #include "global_type.h"
 #include "yalninterfaces.h"
 #include "yalnframe.h"
-#include "yalnmateriallibrary.h"
-#include "yalnpipelinelibrary.h"
-#include "yalntexture.h"
+#include "yalnrenderresources.h"
 
 class IYalnFramePipeline;
 
@@ -59,10 +57,8 @@ public:
     void shutdown() override;
 
     YalnFrameResult drawFrame(const IYalnSwapChain&  swapChain,
-                              const IYalnPipeline&   pipeline,
                               const IYalnRenderPass& renderPass,
-                              IYalnScene&            scene,
-                              const YalnCameraPtr&   camera) override;
+                              const YalnFrameInput&  input) override;
 
     // 供场景上传网格缓冲时复用
     const vk::raii::CommandPool& commandPool() const override { return m_commandPool; }
@@ -75,24 +71,19 @@ public:
     bool setFramePipeline(std::unique_ptr<IYalnFramePipeline>&& pipeline) override;
     IYalnFramePipeline* framePipeline() const override;
 
-    YalnPipelineLibrary*       pipelineLibrary() override       { return &m_pipelineLibrary; }
-    const YalnPipelineLibrary* pipelineLibrary() const override { return &m_pipelineLibrary; }
+    // 应用级资源（PSO / 材质 / 纹理）：跨交换链重建存活。
+    YalnRenderResources*       resources() override       { return &m_resources; }
+    const YalnRenderResources* resources() const override { return &m_resources; }
 
-    YalnMaterialLibrary*       materialLibrary() override       { return &m_materialLibrary; }
-    const YalnMaterialLibrary* materialLibrary() const override { return &m_materialLibrary; }
+    YalnPipelineLibrary*       pipelineLibrary() override       { return &m_resources.psos(); }
+    const YalnPipelineLibrary* pipelineLibrary() const override { return &m_resources.psos(); }
 
-    YalnPipelineLibrary&       pipelines()       { return m_pipelineLibrary; }
-    const YalnPipelineLibrary& pipelines() const { return m_pipelineLibrary; }
-
-    YalnMaterialLibrary&       materials()       { return m_materialLibrary; }
-    const YalnMaterialLibrary& materials() const { return m_materialLibrary; }
+    YalnMaterialLibrary*       materialLibrary() override       { return &m_resources.materials(); }
+    const YalnMaterialLibrary* materialLibrary() const override { return &m_resources.materials(); }
 
     // ---- 纹理 ----
     // 创建 GPU 纹理并分配槽位；已存在的描述符集立即更新对应槽位（下一帧可用）。
     YalnTextureHandle createTexture(const YalnTextureDesc& desc) override;
-
-    YalnTextureLibrary&       textures()       { return m_textureLibrary; }
-    const YalnTextureLibrary& textures() const { return m_textureLibrary; }
 
 private:
     bool createCommandPool();
@@ -106,12 +97,11 @@ private:
     // 把纹理库全部槽位写入现有描述符集的采样器数组 binding（空槽 → 白色兜底）
     void writeSamplerSlots();
 
-    void recordCommandBuffer(vk::CommandBuffer          commandBuffer,
-                             uint32_t                   imageIndex,
-                             const IYalnSwapChain&      swapChain,
-                             const IYalnRenderPass&     renderPass,
-                             const IYalnScene&          scene,
-                             const YalnCamera&          camera);
+    void recordCommandBuffer(vk::CommandBuffer      commandBuffer,
+                             uint32_t               imageIndex,
+                             const IYalnSwapChain&  swapChain,
+                             const IYalnRenderPass& renderPass,
+                             const YalnFrameInput&  input);
 
     const IYalnDevice*    m_device = nullptr;
     const IYalnSwapChain* m_swapChain = nullptr;
@@ -120,9 +110,8 @@ private:
     YalnRendererConfig m_config;
     uint32_t           m_maxFramesInFlight = YALN_MAX_FRAMES_IN_FLIGHT;
 
-    YalnPipelineLibrary m_pipelineLibrary;
-    YalnMaterialLibrary m_materialLibrary;
-    YalnTextureLibrary  m_textureLibrary;
+    // 应用级资源：与交换链无关，recreate() 不会触碰
+    YalnRenderResources m_resources;
     std::unique_ptr<IYalnFramePipeline> m_framePipeline;
 
     vk::raii::CommandPool m_commandPool{ nullptr };

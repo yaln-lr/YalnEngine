@@ -1,3 +1,4 @@
+#include "../include/yalnlog.h"
 #include "../include/yalngraphicspipeline.h"
 #include "../include/yalnshaderprogram.h"
 #include "../include/yalninterfaces.h"
@@ -41,14 +42,14 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
 
     if (!shaderProgram.isValid())
     {
-        std::cerr << "[YalnGraphicsPipeline] 着色器程序尚未加载（请先调用 load）" << std::endl;
+        YalnLog::error() << "[YalnGraphicsPipeline] 着色器程序尚未加载（请先调用 load）" << std::endl;
         return false;
     }
 
     // 图形管线要求图形程序（Vertex + Fragment 必须存在，规则详见 IYalnShaderProgram）
     if (shaderProgram.type() != IYalnShaderProgram::Type::Graphics)
     {
-        std::cerr << "[YalnGraphicsPipeline] 着色器程序类型不是 Graphics，无法用于图形管线"
+        YalnLog::error() << "[YalnGraphicsPipeline] 着色器程序类型不是 Graphics，无法用于图形管线"
                   << "（Compute 程序请使用计算管线）" << std::endl;
         return false;
     }
@@ -210,24 +211,13 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
                                   const vk::raii::RenderPass& renderPass,
                                   const YalnPipelineConfig&   config)
 {
-    // 兼容路径：按配置中的路径内建 SPIR-V 着色器程序
+    // 便捷路径：按配置中的路径内建 SPIR-V 着色器程序
     YalnSpirvShaderProgram program(config.vertShaderPath, config.fragShaderPath);
     if (!program.load(device))
     {
         return false;
     }
     return create(device, renderPass, config, program);
-}
-
-bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
-                                  const vk::raii::RenderPass& renderPass,
-                                  const std::string&          vertPath,
-                                  const std::string&          fragPath)
-{
-    YalnPipelineConfig config = YalnPipelineConfig::makeDefault();
-    config.vertShaderPath = vertPath;
-    config.fragShaderPath = fragPath;
-    return create(device, renderPass, config);
 }
 
 void YalnGraphicsPipeline::destroy()

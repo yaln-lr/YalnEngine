@@ -64,9 +64,6 @@ public:
     void setAutoRotate(bool enabled) { m_autoRotate = enabled; }
     bool isAutoRotate() const { return m_autoRotate; }
     void setAutoRotateSpeed(float speed) { m_autoRotateSpeed = speed; }
-    float getAutoRotateSpeed() const { return m_autoRotateSpeed; }
-    YalnCameraPtr getCamera() const { return camera(); }
-    void addMesh(YalnMesh* mesh) { YalnView::addMesh(mesh); }
 
 private:
     QTimer* m_renderTimer = nullptr;

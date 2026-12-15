@@ -1,4 +1,5 @@
-﻿#include "../include/yalnrenderer.h"
+#include "../include/yalnlog.h"
+#include "../include/yalnrenderer.h"
 #include "../include/yalndevice.h"
 #include "../include/yalnswapchain.h"
 #include "../include/yalnrenderpass.h"
@@ -38,13 +39,13 @@ bool YalnRenderer::initialize(const IYalnDevice&        device,
                                  .maxPerStageDescriptorSamplers;
     if (samplerLimit < YALN_MAX_TEXTURE_SLOTS)
     {
-        std::cerr << "YalnRenderer: 设备 maxPerStageDescriptorSamplers=" << samplerLimit
+        YalnLog::error() << "YalnRenderer: 设备 maxPerStageDescriptorSamplers=" << samplerLimit
                   << " < 贴图槽位数 " << YALN_MAX_TEXTURE_SLOTS << "，贴图管线可能创建失败"
                   << std::endl;
     }
 
     // 槽 0 白色兜底纹理（描述符写入依赖它；须在 createDescriptorSets 之前就绪）
-    if (!m_textureLibrary.ensureWhiteFallback(device, m_commandPool))
+    if (!m_resources.textures().ensureWhiteFallback(device, m_commandPool))
     {
         return false;
     }
@@ -56,12 +57,13 @@ bool YalnRenderer::initialize(const IYalnDevice&        device,
     if (!createSyncObjects(swapChain))                 return false;
 
     // 默认 PSO 句柄 0：登记 YalnView 持有的默认管线（不接管所有权）
-    m_pipelineLibrary.clear();
-    const YalnPipelineHandle defaultPipeline = m_pipelineLibrary.addExternal(pipeline, "Default");
+    m_resources.psos().clear();
+    const YalnPipelineHandle defaultPipeline =
+        m_resources.registerExternalPso(pipeline, "Default");
 
     // 默认材质句柄 0：白色乘色 + 默认管线 + 参与全部 Pass
-    m_materialLibrary.clear();
-    m_materialLibrary.ensureDefault(defaultPipeline);
+    m_resources.materials().clear();
+    m_resources.ensureDefaultMaterial(defaultPipeline);
 
     // 帧级策略：若调用方未预先注入，则使用默认 Forward
     if (m_framePipeline == nullptr)
@@ -97,10 +99,11 @@ bool YalnRenderer::recreate(const IYalnSwapChain& swapChain, const IYalnPipeline
     if (!createSyncObjects(swapChain))              return false;
 
     // 默认管线可能已被替换：库为空时补登记
-    if (m_pipelineLibrary.size() == 0)
+    if (m_resources.psos().size() == 0)
     {
-        const YalnPipelineHandle defaultPipeline = m_pipelineLibrary.addExternal(pipeline, "Default");
-        m_materialLibrary.ensureDefault(defaultPipeline);
+        const YalnPipelineHandle defaultPipeline =
+            m_resources.registerExternalPso(pipeline, "Default");
+        m_resources.ensureDefaultMaterial(defaultPipeline);
     }
 
     if (m_framePipeline != nullptr && !m_framePipeline->recreate(swapChain))
@@ -126,8 +129,7 @@ void YalnRenderer::shutdown()
     }
 
     destroyFrameResources();
-    m_pipelineLibrary.clear();
-    m_materialLibrary.clear();
+    m_resources.clear();
     m_commandPool = nullptr;
     m_swapChain = nullptr;
     m_initialized = false;
@@ -275,7 +277,7 @@ bool YalnRenderer::createDescriptorSets(const IYalnSwapChain& swapChain, const I
 
 void YalnRenderer::writeSamplerSlots()
 {
-    if (m_descriptorSets.empty() || m_textureLibrary.empty())
+    if (m_descriptorSets.empty() || m_resources.textures().empty())
     {
         return;
     }
@@ -285,7 +287,7 @@ void YalnRenderer::writeSamplerSlots()
     imageInfos.reserve(YALN_MAX_TEXTURE_SLOTS);
     for (uint32_t slot = 0; slot < YALN_MAX_TEXTURE_SLOTS; slot++)
     {
-        const YalnTexture* texture = m_textureLibrary.textureForSlot(slot);
+        const YalnTexture* texture = m_resources.textures().textureForSlot(slot);
         if (texture == nullptr)
         {
             return;   // 兜底纹理未就绪（不应发生，initialize 已保证）
@@ -321,7 +323,7 @@ YalnTextureHandle YalnRenderer::createTexture(const YalnTextureDesc& desc)
     }
 
     const YalnTextureHandle handle =
-        m_textureLibrary.createTexture(*m_device, m_commandPool, desc);
+        m_resources.createTexture(*m_device, m_commandPool, desc);
     if (handle.valid())
     {
         // 已存在的描述符集立即更新该槽位（下一帧即可采样）
@@ -388,17 +390,17 @@ void YalnRenderer::destroyFrameResources()
 // ======================== 帧循环 ========================
 
 YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
-                                       [[maybe_unused]] const IYalnPipeline& pipeline,
-                            const IYalnRenderPass& renderPass,
-                            IYalnScene&            scene,
-                                                  const YalnCameraPtr&        camera)
+                                        const IYalnRenderPass& renderPass,
+                                        const YalnFrameInput&  input)
 {
-    if (!m_initialized || camera == nullptr)
+    if (!m_initialized || input.camera == nullptr || input.drawItems == nullptr)
     {
         return FrameResult::NotReady;
     }
 
-    // 管线的选择已下沉到材质/管线库；保留参数用于兼容旧调用
+    YalnCamera& camera = *input.camera;
+
+    // 管线的选择已下沉到材质/管线库（见 YalnForwardPass）
 
     // 空场景也继续渲染：让 FramePipeline 执行 beginRenderPass(clearColor) 清屏，
     // drawItems 为空时自然跳过所有 draw call。这样未加载场景时背景显示
@@ -408,9 +410,6 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
         return FrameResult::NotReady;
     }
 
-    // 每帧重算场景树世界矩阵并收集可见绘制项（相机位置供公告板使用）
-    scene.update(camera->getPosition());
-
     const auto& device = m_device->device();
 
     // 等待本帧栅栏
@@ -418,7 +417,7 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
     const auto waitResult = device.waitForFences({ *fence }, VK_TRUE, std::numeric_limits<uint64_t>::max());
     if (waitResult != vk::Result::eSuccess)
     {
-        std::cerr << "waitForFences failed" << std::endl;
+        YalnLog::error() << "waitForFences failed" << std::endl;
         return FrameResult::Failed;
     }
 
@@ -448,14 +447,14 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
 
     // 更新 uniform：投影视图矩阵 + 相机位置 + 灯光打包
     YalnFrameUniform ubo{};
-    ubo.proj_view_mat = camera->getMatrix();
-    ubo.camera_pos    = glm::vec4(camera->getPosition(), 0.0f);
+    ubo.proj_view_mat = camera.getMatrix();
+    ubo.camera_pos    = glm::vec4(camera.getPosition(), 0.0f);
 
     // 环境光兜底：场景没加环境光时也给一点底色，避免全黑
     ubo.ambient = glm::vec4(0.25f, 0.25f, 0.28f, 0.0f);
 
     uint32_t lightCount = 0;
-    for (const auto& light : scene.lights())
+    for (const auto& light : *input.lights)
     {
         if (light->type() == YalnLightType::Ambient)
         {
@@ -465,7 +464,7 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
         }
         if (lightCount >= YALN_MAX_LIGHTS)
         {
-            std::cerr << "YalnRenderer: 动态光源超过上限 " << YALN_MAX_LIGHTS
+            YalnLog::error() << "YalnRenderer: 动态光源超过上限 " << YALN_MAX_LIGHTS
                       << "，多余的已被忽略" << std::endl;
             break;
         }
@@ -477,7 +476,7 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
 
     // 录制
     recordCommandBuffer(*m_commandBuffers[imageIndex], imageIndex,
-                        swapChain, renderPass, scene, *camera);
+                        swapChain, renderPass, input);
 
     // 该图像是否仍被旧帧使用
     if (m_imagesInFlight[imageIndex] != VK_NULL_HANDLE)
@@ -521,7 +520,7 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
     }
     catch (const vk::SystemError& e)
     {
-        std::cerr << "[YalnRenderer] present exception: " << e.what() << std::endl;
+        YalnLog::error() << "[YalnRenderer] present exception: " << e.what() << std::endl;
         presentResult = vk::Result::eErrorOutOfDateKHR;
     }
 
@@ -537,12 +536,11 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
     return FrameResult::Rendered;
 }
 
-void YalnRenderer::recordCommandBuffer(vk::CommandBuffer          commandBuffer,
-                                       uint32_t                   imageIndex,
-                                       const IYalnSwapChain&      swapChain,
-                                       const IYalnRenderPass&     renderPass,
-                                       const IYalnScene&          scene,
-                                       const YalnCamera&          camera)
+void YalnRenderer::recordCommandBuffer(vk::CommandBuffer      commandBuffer,
+                                       uint32_t               imageIndex,
+                                       const IYalnSwapChain&  swapChain,
+                                       const IYalnRenderPass& renderPass,
+                                       const YalnFrameInput&  input)
 {
     commandBuffer.reset();
 
@@ -556,11 +554,11 @@ void YalnRenderer::recordCommandBuffer(vk::CommandBuffer          commandBuffer,
         context.imageIndex     = imageIndex;
         context.swapChain      = &swapChain;
         context.renderPass     = &renderPass;
-        context.scene          = &scene;
-        context.camera         = &camera;
+        context.drawItems      = input.drawItems;
+        context.camera         = input.camera;
         context.rendererConfig = &m_config;
-        context.pipelines      = &m_pipelineLibrary;
-        context.materials      = &m_materialLibrary;
+        context.pipelines      = &m_resources.psos();
+        context.materials      = &m_resources.materials();
 
         if (!m_descriptorSets.empty() && imageIndex < m_descriptorSets.size())
         {

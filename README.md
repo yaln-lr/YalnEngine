@@ -10,14 +10,20 @@ YalnEngine/
 ├── core/                       # 核心渲染库
 │   ├── include/                # 头文件
 │   │   ├── yalnview.h          # 视图门面（编排各子系统 + 帧循环）
-│   │   ├── yalninterfaces.h    # 子系统接口（IYalnScene 等）
-│   │   ├── yalnscene.h         # 场景树（GPU 缓冲去重 + 场景级灯光）
-│   │   ├── yalnrenderer.h      # 稳定帧驱动器（GPU 帧资源 + 管线/材质库）
+│   │   ├── yalninterfaces.h    # 子系统接口（IYalnScene / YalnFrameInput 等）
+│   │   ├── yalnscene.h         # 场景图（纯 CPU：节点树 + 实例收集 + 场景级灯光）
+│   │   ├── yalnrenderworld.h   # 渲染世界（网格 GPU 驻留 + 每帧绘制项生成）
+│   │   ├── yalnrenderer.h      # 稳定帧驱动器（GPU 帧资源，消费 YalnFrameInput）
+│   │   ├── yalnrenderresources.h # 应用级资源聚合（PSO/材质/纹理/网格注册表）
 │   │   ├── yalnframe.h         # 帧策略接口（IYalnFramePipeline / IYalnFramePass）
 │   │   ├── yalnforwardpipeline.h # 默认 Forward 整帧策略
 │   │   ├── yalnforwardpass.h   # 默认前向 Pass（Opaque + 叠加材质）
 │   │   ├── yalnpipelinelibrary.h # PSO 注册表（YalnPipelineHandle）
 │   │   ├── yalnmateriallibrary.h # 材质注册表（YalnMaterialHandle）
+│   │   ├── yalnmeshlibrary.h   # 网格注册表（YalnMeshHandle，网格所有权在库）
+│   │   ├── yalntexture.h       # GPU 纹理 + 纹理注册表（16 槽位 + 白色兜底）
+│   │   ├── yalnconfigvalidator.h # 跨系统组合合理性校验（9 类问题一次性报告）
+│   │   ├── yalnlog.h           # 统一日志出口（error/info，可重定向 sink）
 │   │   ├── yalnrendertypes.h   # 句柄 / Pass 掩码 / 材质推常量
 │   │   ├── yalnmesh.h          # 网格数据（YalnMesh/YalnCube/YalnSphere/YalnPyramid）
 │   │   ├── yalnvertex.h        # 通用顶点体系（语义/布局 + P/PC/PCN 等预设）
@@ -30,7 +36,8 @@ YalnEngine/
 ├── viewer/                     # Qt 桌面查看器（主应用，村庄示例场景）
 │   ├── include/qtviewer.h      # QtViewer（QWidget + 渲染循环定时器）
 │   ├── include/mainwin.h       # YalnMainWin（窗口/菜单/状态栏/初始化装配）
-│   ├── include/yalnscenefactory.h    # YalnSceneFactory（村庄场景工厂，资产持有网格）
+│   ├── include/yalnscenefactory.h    # YalnSceneFactory（村庄场景工厂，网格注册到库）
+│   ├── include/yalnvillagetextures.h # 村庄程序化贴图（10 张 256×256 albedo）
 │   ├── include/yalnmodematerial.h # 模式专用材质（白膜/线框 PSO + 材质包装）
 │   ├── include/yalnrendermodecontroller.h # 渲染模式控制器（白膜/线框/叠加）
 │   ├── include/yalnpcnmesh.h # YalnPcnMesh（PCN 自定义顶点格式验证网格）
@@ -43,6 +50,8 @@ YalnEngine/
 │   └── vertex_pcn.frag         # PCN 演示片元着色器（法线 Blinn-Phong）
 ├── docs/                       # 设计文档
 │   ├── 渲染管线接口使用说明.md   # 帧策略/Pass/材质/管线扩展点
+│   ├── 架构重构说明.md          # 场景/渲染世界/资源聚合分层与死代码清理
+│   ├── 纹理材质系统设计说明.md   # albedo 贴图、16 槽位、程序化贴图方案
 │   ├── Viewer渲染模式与MainWindow重构.md # 渲染模式/场景工厂/主窗口重构
 │   ├── 灯光系统设计说明.md      # 灯光架构、法线方案、衰减模型、v2 方向
 │   ├── 通用顶点体系设计与实现.md # 语义化顶点布局、预设、自定义格式四步走
@@ -107,7 +116,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | `场景(S)` → `加载村庄场景` | 构建并显示村庄示例场景（含灯光），快捷键 `Ctrl+L` |
 | `场景(S)` → `应用材质/管线示例` | 需先加载场景：风车组换材质乘色（同管线、不同材质） |
 
-程序启动时为空场景，需先从菜单加载；重复加载会先 `waitIdle` 清空旧场景再整体替换（网格由场景工厂的 `YalnSceneAsset` 持有，GPU 缓冲按需重建）。
+程序启动时为空场景，需先从菜单加载；重复加载会先 `clearScene()`（等待设备空闲、重置场景树并释放全部 GPU 驻留缓冲）再清空 `YalnMeshLibrary`、由场景工厂重新注册网格，随后 `rebuildScene()` 一次性重建（网格所有权在库，场景树只持句柄，无需「先清场景再销毁网格」的顺序约定）。
 
 ### 渲染模式菜单
 
@@ -161,10 +170,13 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 
 ## 技术特性
 
-- **模块化架构**: 核心库 (core) 与平台层 (viewer) 分离，子系统经接口注入、可整体替换
+- **模块化架构**: 核心库 (core) 与平台层 (viewer) 分离；子系统实现经接口持有，帧策略经 `IYalnFramePipeline` 注入（唯一的实现替换入口），组合前由 `YalnConfigValidator` 做跨系统合理性校验
+- **分层职责**: `YalnScene`（纯 CPU 场景图，不依赖 Vulkan）→ `YalnRenderWorld`（网格 GPU 驻留 + 每帧生成绘制项）→ `YalnRenderer`（命令录制/同步/UBO，只消费 `YalnFrameInput`）；应用级资源（PSO/材质/纹理/网格）集中在 `YalnRenderResources`，与交换链重建无关
+- **统一日志**: core 内不直接写 `std::cout/cerr`，统一走 `YalnLog::error()/info()`，应用可在初始化时重定向到 Qt 状态栏、文件或 UI 控件
 - **可替换帧管线**: `IYalnFramePipeline` / `IYalnFramePass` 组织整帧与逻辑 Pass，默认 Forward；PSO 与材质分别经 `YalnPipelineLibrary` / `YalnMaterialLibrary` 注册，绘制项可按材质或按对象切换管线（详见 `docs/渲染管线接口使用说明.md`）
-- **场景树渲染**: 组/叶/变换（位移、旋转、缩放、自旋）/开关/公告板节点，`update()` 每帧重算世界矩阵并收集绘制项
-- **GPU 缓冲去重**: 同一网格被多处实例引用时只占一份显存（约 259 个绘制项仅 30 余份缓冲）
+- **场景树渲染**: 组/叶/变换（位移、旋转、缩放、自旋）/开关/公告板节点，`update()` 每帧重算世界矩阵并收集绘制实例，`YalnRenderWorld::buildFrame()` 据此生成绘制项
+- **网格所有权与去重**: 网格由 `YalnMeshLibrary` 持有，绘制项只保存「库引用 + `YalnMeshHandle`」，无悬空裸指针；同一网格被多处实例引用时只占一份显存（约 259 个绘制项仅 30 余份缓冲）
+- **纹理系统**: 默认前向管线支持 albedo 贴图（16 槽位，槽 0 为白色兜底），核心库 Qt-free、贴图为 RGBA8 内存描述，viewer 侧生成 10 张 256×256 程序化贴图（详见 `docs/纹理材质系统设计说明.md`）
 - **Vulkan 渲染管线**: 完整的图形管线初始化（实例、设备、交换链、渲染通道、深度测试等）
 - **GLM 矩阵运算**: 模型、视图、投影矩阵变换
 - **四元数旋转**: 节点、绘制项与相机朝向统一使用 Eigen 四元数，增量旋转无万向死锁
@@ -172,7 +184,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **统一缓冲区 (UBO)**: 每帧动态更新变换矩阵、相机位置与灯光数据
 - **索引缓冲区**: 高效渲染，重用顶点数据构建三角形面
 - **网格系统**: 支持 YalnMesh 基类及 YalnCube（立方体）、YalnSphere（球体）、YalnPyramid（四棱锥），可选纯色填充
-- **通用顶点体系**: 语义化 `YalnVertexLayout`（stream + element）描述顶点输入，内置 P / PC / PN / PCN / PNUv / PCNUv / PCNUvT 预设；管线按 `vertexLayout` > 兼容字段 > 默认 `YalnVertexPC` 回退，`validateConfig()` 先校验布局。自定义格式四步走：struct + layout + shader + PSO（详见 `docs/通用顶点体系设计与实现.md`）
+- **通用顶点体系**: 语义化 `YalnVertexLayout`（stream + element）描述顶点输入，内置 P / PC / PN / PCN / PNUv / PCNUv / PCNUvT 预设；管线按 `vertexLayout` > 兼容字段 > `defaultForwardVertexLayout()`（当前为 `YalnVertexPCUv`）回退，布局合法性由 `YalnConfigValidator` 先校验。自定义格式四步走：struct + layout + shader + PSO（详见 `docs/通用顶点体系设计与实现.md`）
 - **场景延迟加载**: 程序启动为空场景仅清屏，菜单加载后才构建场景树与 GPU 缓冲；修改场景树后经 `rebuildScene()` 重建
 - **验证层**: Debug 模式下启用 Vulkan 验证层；校验层不可寻址（部署机无 SDK）时打印提示并降级为无校验运行，不阻断启动
 - **运行时自包含部署**: 构建后 exe 目录拷入核心 DLL、MinGW 运行时与 Qt 运行时（windeployqt），无需配置 PATH 即可运行
@@ -185,25 +197,28 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 ### 构建场景（YalnView 门面）
 
 ```cpp
-// 创建网格（长、宽、高；最后一个参数可选实色，缺省为内置色板）
-static YalnCube cube(1.0f, 1.0f, 1.0f, glm::vec3(0.91f, 0.87f, 0.78f));
-static YalnSphere sphere(0.5f, 32);
+// 网格注册到应用级网格库（所有权归库，返回句柄；网格是纯 CPU 资源）
+YalnMeshLibrary* meshes = view.meshLibrary();
+const YalnMeshHandle cube   = view.createMesh(std::make_unique<YalnCube>(1.0f, 1.0f, 1.0f, glm::vec3(0.91f, 0.87f, 0.78f)));
+const YalnMeshHandle sphere = view.createMesh(std::make_unique<YalnSphere>(0.5f, 32));
 
-// 场景树：根节点下挂绘制项或变换子树
+// 场景树：根节点下挂绘制项或变换子树（绘制项只保存「库引用 + 句柄」）
 IYalnScene& scene = view.scene();
 auto leaf = std::make_unique<YalnLeafNode>("cube");
-auto drawable = std::make_unique<YalnMeshDrawable>(&cube);
+auto drawable = std::make_unique<YalnMeshDrawable>(*meshes, cube);
 drawable->setPosition(Eigen::Vector3f(0.0f, 0.0f, 0.5f));
 leaf->attachDrawable(std::move(drawable));
 scene.root()->addChild(std::move(leaf));
 
-// 修改场景树后重建 GPU 缓冲（内部先 waitIdle；同一网格多处引用只建一份缓冲）
-view.rebuildScene();
-
-// 检查缓冲区是否就绪
-if (view.isMeshReady()) {
-    // 可以开始渲染
+// 修改场景树后重建 GPU 驻留（内部先 waitIdle 并重算世界矩阵；
+// 同一网格多处引用只建一份缓冲）；返回 true 表示已有可绘制内容
+if (view.rebuildScene()) {
+    // 绘制项已绑定 GPU 缓冲，下一帧生效
 }
+
+// 清空：先清场景（断开绘制项），再清网格库；顺序反了会使句柄失效
+view.clearScene();
+meshes->clear();
 ```
 
 ### 添加灯光（yalnlight.h）

@@ -1,4 +1,5 @@
-﻿#include "../include/yalndevice.h"
+#include "../include/yalnlog.h"
+#include "../include/yalndevice.h"
 #include "../include/yalnsurface.h"
 #include "../include/yalnvulkaninstance.h"
 
@@ -13,13 +14,13 @@ bool YalnDevice::initialize(const IYalnInstance& instance, const IYalnSurface& s
 
     if (!selectPhysicalDevice())
     {
-        std::cerr << "Failed to find a suitable GPU" << std::endl;
+        YalnLog::error() << "Failed to find a suitable GPU" << std::endl;
         return false;
     }
 
     if (!createLogicalDevice())
     {
-        std::cerr << "Failed to create logical device" << std::endl;
+        YalnLog::error() << "Failed to create logical device" << std::endl;
         return false;
     }
 
@@ -39,7 +40,7 @@ bool YalnDevice::selectPhysicalDevice()
     auto devices = m_instance->handle().enumeratePhysicalDevices();
     if (devices.empty())
     {
-        std::cerr << "Failed to find GPUs with Vulkan support!" << std::endl;
+        YalnLog::error() << "Failed to find GPUs with Vulkan support!" << std::endl;
         return false;
     }
 
@@ -55,12 +56,12 @@ bool YalnDevice::selectPhysicalDevice()
 
     if (m_physicalDevice == nullptr)
     {
-        std::cerr << "Failed to find a suitable GPU!" << std::endl;
+        YalnLog::error() << "Failed to find a suitable GPU!" << std::endl;
         return false;
     }
 
     const auto props = m_physicalDevice.getProperties();
-    std::cout << "Selected GPU: " << props.deviceName << std::endl;
+    YalnLog::info() << "Selected GPU: " << props.deviceName << std::endl;
     return true;
 }
 
@@ -185,7 +186,7 @@ bool YalnDevice::createLogicalDevice()
     }
     catch (vk::SystemError& e)
     {
-        std::cerr << "Failed to create logical device: " << e.what() << std::endl;
+        YalnLog::error() << "Failed to create logical device: " << e.what() << std::endl;
         return false;
     }
 
@@ -214,26 +215,26 @@ void YalnDevice::printCapacity() const
 {
     if (m_physicalDevice == nullptr)
     {
-        std::cout << "No physical device selected." << std::endl;
+        YalnLog::info() << "No physical device selected." << std::endl;
         return;
     }
 
     const auto props = m_physicalDevice.getProperties();
-    std::cout << "=== Physical Device Info ===" << std::endl;
-    std::cout << "Device Name: " << props.deviceName << std::endl;
-    std::cout << "API Version: "
+    YalnLog::info() << "=== Physical Device Info ===" << std::endl;
+    YalnLog::info() << "Device Name: " << props.deviceName << std::endl;
+    YalnLog::info() << "API Version: "
               << VK_VERSION_MAJOR(props.apiVersion) << "."
               << VK_VERSION_MINOR(props.apiVersion) << "."
               << VK_VERSION_PATCH(props.apiVersion) << std::endl;
-    std::cout << "Driver Version: " << props.driverVersion << std::endl;
-    std::cout << "Vendor ID: " << props.vendorID << std::endl;
-    std::cout << "Device ID: " << props.deviceID << std::endl;
+    YalnLog::info() << "Driver Version: " << props.driverVersion << std::endl;
+    YalnLog::info() << "Vendor ID: " << props.vendorID << std::endl;
+    YalnLog::info() << "Device ID: " << props.deviceID << std::endl;
 
     const auto memProps = m_physicalDevice.getMemoryProperties();
-    std::cout << "\nMemory Heaps: " << memProps.memoryHeapCount << std::endl;
+    YalnLog::info() << "\nMemory Heaps: " << memProps.memoryHeapCount << std::endl;
     for (uint32_t i = 0; i < memProps.memoryHeapCount; i++)
     {
-        std::cout << "  Heap " << i << ": "
+        YalnLog::info() << "  Heap " << i << ": "
                   << (memProps.memoryHeaps[i].size / (1024 * 1024)) << " MB" << std::endl;
     }
 }

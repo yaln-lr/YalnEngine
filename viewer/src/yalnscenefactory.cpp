@@ -16,12 +16,9 @@
 namespace
 {
 template <typename T, typename... Args>
-T* addMesh(YalnSceneAsset& asset, Args&&... args)
+YalnMeshHandle addMesh(YalnMeshLibrary& library, Args&&... args)
 {
-    auto mesh = std::make_unique<T>(std::forward<Args>(args)...);
-    T* ptr = mesh.get();
-    asset.meshes.push_back(std::move(mesh));
-    return ptr;
+    return library.add(std::make_unique<T>(std::forward<Args>(args)...));
 }
 
 template <typename T>
@@ -34,20 +31,6 @@ T* addLight(YalnSceneAsset& asset)
 }
 
 // material 有效时为主材质贴上纹理材质（无效 = 默认白色兜底，走槽 0）
-std::unique_ptr<YalnLeafNode> makeLeaf(const std::string& name, YalnMesh* mesh,
-                                       const Eigen::Vector3f& pos,
-                                       YalnMaterialHandle material = YALN_INVALID_MATERIAL)
-{
-    auto leaf = std::make_unique<YalnLeafNode>(name);
-    auto drawable = std::make_unique<YalnMeshDrawable>(mesh);
-    if (material.valid())
-    {
-        drawable->setMaterial(material);
-    }
-    drawable->setPosition(pos);
-    leaf->attachDrawable(std::move(drawable));
-    return leaf;
-}
 }  // namespace
 
 YalnSceneAsset YalnSceneFactory::createEmpty()
@@ -57,7 +40,7 @@ YalnSceneAsset YalnSceneFactory::createEmpty()
     return asset;
 }
 
-YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
+YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const YalnVillageMaterials* mats)
 {
     // mats 为 nullptr 时全部走默认白色兜底（与旧版观感一致）；纹理材质见
     // yalnvillagetextures.h / docs/纹理材质系统设计说明.md
@@ -67,43 +50,59 @@ YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
     asset.root = std::make_unique<YalnGroupNode>("Root");
     YalnNode* root = asset.root.get();
 
-    // ---- 网格资源（统一由 asset 持有，场景树只保留裸指针）----
+    // 叶子工厂：网格所有权在库中，绘制项只保存 库引用 + 句柄
+    auto makeLeaf = [&meshes](const std::string& name, YalnMeshHandle mesh,
+                              const Eigen::Vector3f& pos,
+                              YalnMaterialHandle material = YALN_INVALID_MATERIAL)
+    {
+        auto leaf = std::make_unique<YalnLeafNode>(name);
+        auto drawable = std::make_unique<YalnMeshDrawable>(meshes, mesh);
+        if (material.valid())
+        {
+            drawable->setMaterial(material);
+        }
+        drawable->setPosition(pos);
+        leaf->attachDrawable(std::move(drawable));
+        return leaf;
+    };
+
+    // ---- 网格资源（注册到网格库，场景树只保留句柄）----
     // 配色：自然村庄色板（低饱和大地色系）
-    YalnCube*    groundMesh       = addMesh<YalnCube>(asset, 40.0f, 40.0f, 0.2f, glm::vec3(0.42f, 0.55f, 0.33f));
-    YalnCube*    lakeCenterMesh   = addMesh<YalnCube>(asset, 13.0f, 13.0f, 0.03f, glm::vec3(0.30f, 0.48f, 0.62f));
-    YalnCube*    lakeSegMesh      = addMesh<YalnCube>(asset, 14.0f, 7.0f, 0.03f, glm::vec3(0.30f, 0.48f, 0.62f));
-    YalnCube*    riverMesh        = addMesh<YalnCube>(asset, 5.5f, 2.2f, 0.03f, glm::vec3(0.34f, 0.52f, 0.66f));
-    YalnCube*    bridgeMesh       = addMesh<YalnCube>(asset, 1.6f, 2.8f, 0.08f, glm::vec3(0.50f, 0.36f, 0.24f));
-    YalnCube*    bridgePostMesh   = addMesh<YalnCube>(asset, 0.14f, 0.14f, 0.5f, glm::vec3(0.42f, 0.30f, 0.20f));
-    YalnPyramid* mountainMesh     = addMesh<YalnPyramid>(asset, 5.0f, 5.0f, 3.2f, glm::vec3(0.47f, 0.46f, 0.43f));
-    YalnPyramid* snowCapMesh      = addMesh<YalnPyramid>(asset, 2.0f, 2.0f, 1.3f, glm::vec3(0.94f, 0.95f, 0.97f));
-    YalnCube*    ppoleMesh        = addMesh<YalnCube>(asset, 0.12f, 0.12f, 2.0f, glm::vec3(0.38f, 0.30f, 0.22f));
-    YalnCube*    crossarmMesh     = addMesh<YalnCube>(asset, 0.08f, 0.9f, 0.08f, glm::vec3(0.38f, 0.30f, 0.22f));
-    YalnCube*    wireMesh         = addMesh<YalnCube>(asset, 7.0f, 0.025f, 0.025f, glm::vec3(0.22f, 0.22f, 0.24f));
-    YalnSphere*  bushMesh         = addMesh<YalnSphere>(asset, 0.22f, 12, glm::vec3(0.30f, 0.44f, 0.24f));
-    YalnSphere*  bushMesh2        = addMesh<YalnSphere>(asset, 0.16f, 10, glm::vec3(0.34f, 0.48f, 0.27f));
-    YalnSphere*  rockSmallMesh    = addMesh<YalnSphere>(asset, 0.2f, 10, glm::vec3(0.50f, 0.49f, 0.47f));
-    YalnCube*    wallFrontMesh    = addMesh<YalnCube>(asset, 2.4f, 0.15f, 1.6f, glm::vec3(0.91f, 0.87f, 0.78f));
-    YalnCube*    wallSideMesh     = addMesh<YalnCube>(asset, 0.15f, 1.7f, 1.6f, glm::vec3(0.86f, 0.81f, 0.70f));
-    YalnPyramid* roofMesh         = addMesh<YalnPyramid>(asset, 2.8f, 2.5f, 0.8f, glm::vec3(0.68f, 0.38f, 0.30f));
-    YalnCube*    flatRoofMesh     = addMesh<YalnCube>(asset, 2.6f, 2.3f, 0.25f, glm::vec3(0.45f, 0.40f, 0.36f));
-    YalnCube*    doorMesh         = addMesh<YalnCube>(asset, 0.7f, 0.10f, 1.3f, glm::vec3(0.40f, 0.28f, 0.18f));
-    YalnCube*    windowMeshF      = addMesh<YalnCube>(asset, 0.6f, 0.10f, 0.5f, glm::vec3(0.58f, 0.72f, 0.82f));
-    YalnCube*    windowMeshS      = addMesh<YalnCube>(asset, 0.10f, 0.6f, 0.5f, glm::vec3(0.58f, 0.72f, 0.82f));
-    YalnCube*    poleMesh         = addMesh<YalnCube>(asset, 0.25f, 0.25f, 2.2f, glm::vec3(0.48f, 0.48f, 0.50f));
-    YalnCube*    bladeMesh        = addMesh<YalnCube>(asset, 2.2f, 0.2f, 0.3f, glm::vec3(0.93f, 0.92f, 0.90f));
-    YalnCube*    bladeMesh2       = addMesh<YalnCube>(asset, 0.3f, 0.2f, 2.2f, glm::vec3(0.72f, 0.38f, 0.32f));
-    YalnCube*    markerMesh       = addMesh<YalnCube>(asset, 0.06f, 1.2f, 0.8f, glm::vec3(0.93f, 0.92f, 0.90f));
-    YalnCube*    roadMeshNS       = addMesh<YalnCube>(asset, 1.6f, 32.0f, 0.04f, glm::vec3(0.45f, 0.45f, 0.47f));
-    YalnCube*    roadMeshEW       = addMesh<YalnCube>(asset, 38.0f, 1.6f, 0.04f, glm::vec3(0.48f, 0.48f, 0.50f));
-    YalnCube*    trunkMesh        = addMesh<YalnCube>(asset, 0.18f, 0.18f, 0.8f, glm::vec3(0.42f, 0.33f, 0.24f));
-    YalnSphere*  canopyMeshA      = addMesh<YalnSphere>(asset, 0.52f, 20, glm::vec3(0.34f, 0.47f, 0.28f));
-    YalnSphere*  canopyMeshB      = addMesh<YalnSphere>(asset, 0.38f, 16, glm::vec3(0.40f, 0.53f, 0.32f));
-    YalnSphere*  rockMesh         = addMesh<YalnSphere>(asset, 0.45f, 24, glm::vec3(0.52f, 0.51f, 0.49f));
-    YalnSphere*  lampBulbMesh     = addMesh<YalnSphere>(asset, 0.12f, 12, glm::vec3(1.0f, 0.92f, 0.62f));
+    const YalnMeshHandle groundMesh = addMesh<YalnCube>(meshes, 40.0f, 40.0f, 0.2f, glm::vec3(0.42f, 0.55f, 0.33f));
+    const YalnMeshHandle lakeCenterMesh = addMesh<YalnCube>(meshes, 13.0f, 13.0f, 0.03f, glm::vec3(0.30f, 0.48f, 0.62f));
+    const YalnMeshHandle lakeSegMesh = addMesh<YalnCube>(meshes, 14.0f, 7.0f, 0.03f, glm::vec3(0.30f, 0.48f, 0.62f));
+    const YalnMeshHandle riverMesh = addMesh<YalnCube>(meshes, 5.5f, 2.2f, 0.03f, glm::vec3(0.34f, 0.52f, 0.66f));
+    const YalnMeshHandle bridgeMesh = addMesh<YalnCube>(meshes, 1.6f, 2.8f, 0.08f, glm::vec3(0.50f, 0.36f, 0.24f));
+    const YalnMeshHandle bridgePostMesh = addMesh<YalnCube>(meshes, 0.14f, 0.14f, 0.5f, glm::vec3(0.42f, 0.30f, 0.20f));
+    const YalnMeshHandle mountainMesh = addMesh<YalnPyramid>(meshes, 5.0f, 5.0f, 3.2f, glm::vec3(0.47f, 0.46f, 0.43f));
+    const YalnMeshHandle snowCapMesh = addMesh<YalnPyramid>(meshes, 2.0f, 2.0f, 1.3f, glm::vec3(0.94f, 0.95f, 0.97f));
+    const YalnMeshHandle ppoleMesh = addMesh<YalnCube>(meshes, 0.12f, 0.12f, 2.0f, glm::vec3(0.38f, 0.30f, 0.22f));
+    const YalnMeshHandle crossarmMesh = addMesh<YalnCube>(meshes, 0.08f, 0.9f, 0.08f, glm::vec3(0.38f, 0.30f, 0.22f));
+    const YalnMeshHandle wireMesh = addMesh<YalnCube>(meshes, 7.0f, 0.025f, 0.025f, glm::vec3(0.22f, 0.22f, 0.24f));
+    const YalnMeshHandle bushMesh = addMesh<YalnSphere>(meshes, 0.22f, 12, glm::vec3(0.30f, 0.44f, 0.24f));
+    const YalnMeshHandle bushMesh2 = addMesh<YalnSphere>(meshes, 0.16f, 10, glm::vec3(0.34f, 0.48f, 0.27f));
+    const YalnMeshHandle rockSmallMesh = addMesh<YalnSphere>(meshes, 0.2f, 10, glm::vec3(0.50f, 0.49f, 0.47f));
+    const YalnMeshHandle wallFrontMesh = addMesh<YalnCube>(meshes, 2.4f, 0.15f, 1.6f, glm::vec3(0.91f, 0.87f, 0.78f));
+    const YalnMeshHandle wallSideMesh = addMesh<YalnCube>(meshes, 0.15f, 1.7f, 1.6f, glm::vec3(0.86f, 0.81f, 0.70f));
+    const YalnMeshHandle roofMesh = addMesh<YalnPyramid>(meshes, 2.8f, 2.5f, 0.8f, glm::vec3(0.68f, 0.38f, 0.30f));
+    const YalnMeshHandle flatRoofMesh = addMesh<YalnCube>(meshes, 2.6f, 2.3f, 0.25f, glm::vec3(0.45f, 0.40f, 0.36f));
+    const YalnMeshHandle doorMesh = addMesh<YalnCube>(meshes, 0.7f, 0.10f, 1.3f, glm::vec3(0.40f, 0.28f, 0.18f));
+    const YalnMeshHandle windowMeshF = addMesh<YalnCube>(meshes, 0.6f, 0.10f, 0.5f, glm::vec3(0.58f, 0.72f, 0.82f));
+    const YalnMeshHandle windowMeshS = addMesh<YalnCube>(meshes, 0.10f, 0.6f, 0.5f, glm::vec3(0.58f, 0.72f, 0.82f));
+    const YalnMeshHandle poleMesh = addMesh<YalnCube>(meshes, 0.25f, 0.25f, 2.2f, glm::vec3(0.48f, 0.48f, 0.50f));
+    const YalnMeshHandle bladeMesh = addMesh<YalnCube>(meshes, 2.2f, 0.2f, 0.3f, glm::vec3(0.93f, 0.92f, 0.90f));
+    const YalnMeshHandle bladeMesh2 = addMesh<YalnCube>(meshes, 0.3f, 0.2f, 2.2f, glm::vec3(0.72f, 0.38f, 0.32f));
+    const YalnMeshHandle markerMesh = addMesh<YalnCube>(meshes, 0.06f, 1.2f, 0.8f, glm::vec3(0.93f, 0.92f, 0.90f));
+    const YalnMeshHandle roadMeshNS = addMesh<YalnCube>(meshes, 1.6f, 32.0f, 0.04f, glm::vec3(0.45f, 0.45f, 0.47f));
+    const YalnMeshHandle roadMeshEW = addMesh<YalnCube>(meshes, 38.0f, 1.6f, 0.04f, glm::vec3(0.48f, 0.48f, 0.50f));
+    const YalnMeshHandle trunkMesh = addMesh<YalnCube>(meshes, 0.18f, 0.18f, 0.8f, glm::vec3(0.42f, 0.33f, 0.24f));
+    const YalnMeshHandle canopyMeshA = addMesh<YalnSphere>(meshes, 0.52f, 20, glm::vec3(0.34f, 0.47f, 0.28f));
+    const YalnMeshHandle canopyMeshB = addMesh<YalnSphere>(meshes, 0.38f, 16, glm::vec3(0.40f, 0.53f, 0.32f));
+    const YalnMeshHandle rockMesh = addMesh<YalnSphere>(meshes, 0.45f, 24, glm::vec3(0.52f, 0.51f, 0.49f));
+    const YalnMeshHandle lampBulbMesh = addMesh<YalnSphere>(meshes, 0.12f, 12, glm::vec3(1.0f, 0.92f, 0.62f));
 
     // ---- 子树工厂：树 = 树干 + 双层球冠 ----
-    auto makeTree = [trunkMesh, canopyMeshA, canopyMeshB, &M](const std::string& name, float scale) {
+    auto makeTree = [trunkMesh, canopyMeshA, canopyMeshB, &M, &makeLeaf](const std::string& name, float scale) {
         auto tree = std::make_unique<YalnGroupNode>(name);
         tree->setScale(Eigen::Vector3f::Constant(scale));
 
@@ -119,12 +118,12 @@ YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
 
     // ---- 子树工厂：房子 = 四面墙 + 门 + 四扇窗 + 屋顶 ----
     auto makeHouse = [wallFrontMesh, wallSideMesh, doorMesh, windowMeshF, windowMeshS,
-                      roofMesh, flatRoofMesh, &M](const std::string& name, bool withFlatRoofOption) {
+                      roofMesh, flatRoofMesh, &M, &makeLeaf](const std::string& name, bool withFlatRoofOption) {
         auto house = std::make_unique<YalnGroupNode>(name);
         constexpr float kWallH = 1.6f;
 
-        auto addLeaf = [&house](const std::string& leafName, YalnMesh* mesh,
-                                const Eigen::Vector3f& pos, YalnMaterialHandle material) {
+        auto addLeaf = [&house, &makeLeaf](const std::string& leafName, YalnMeshHandle mesh,
+                                           const Eigen::Vector3f& pos, YalnMaterialHandle material) {
             house->addChild(makeLeaf(leafName, mesh, pos, material));
         };
 
@@ -235,7 +234,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
     }
 
     // ---- 山脉 ----
-    auto makeMountain = [mountainMesh, snowCapMesh, &M](const std::string& name,
+    auto makeMountain = [mountainMesh, snowCapMesh, &M, &makeLeaf](const std::string& name,
                                                     const Eigen::Vector3f& pos, float scale) {
         auto m = std::make_unique<YalnGroupNode>(name);
         m->setPosition(pos);
@@ -374,7 +373,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
     {
         auto marker = std::make_unique<YalnBillboardNode>("marker");
         marker->setPosition(Eigen::Vector3f(-5.5f, 9.5f, 3.4f));
-        marker->attachDrawable(std::make_unique<YalnMeshDrawable>(markerMesh));
+        marker->attachDrawable(std::make_unique<YalnMeshDrawable>(meshes, markerMesh));
         root->addChild(std::move(marker));
     }
 
@@ -430,7 +429,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(const YalnVillageMaterials* mats)
 
     std::cout << "Scene factory: nodes=" << root->countNodes()
               << ", drawables=" << root->countDrawables()
-              << ", meshes=" << asset.meshes.size()
+              << ", meshes=" << meshes.size()
               << ", lights=" << asset.lights.size() << std::endl;
 
     return asset;

@@ -12,6 +12,7 @@
 #include "yalnrendertypes.h"
 
 class YalnMesh;
+class YalnMeshLibrary;
 
 // ============================================================================
 //  YalnDrawable —— 可绘制对象的抽象
@@ -65,16 +66,23 @@ public:
 
 // ============================================================================
 //  YalnMeshDrawable —— 网格绘制项默认实现（T·R·S，朝向为四元数）
+//
+//  网格所有权归 YalnMeshLibrary（应用级资源），绘制项只保存「库引用 + 句柄」。
+//  约束：库必须比绘制项活得久——库由 YalnRenderResources 持有，
+//  而场景（含绘制项）在 View 成员析构顺序上先于渲染器，契约由类型系统保证，
+//  不再依赖调用方记住"先 clearScene 再销毁网格"。
 // ============================================================================
 class YALN_CORE_EXPORT YalnMeshDrawable : public YalnDrawable
 {
 public:
-    explicit YalnMeshDrawable(YalnMesh* mesh)
-        : m_mesh(mesh)
+    YalnMeshDrawable(YalnMeshLibrary& library, YalnMeshHandle meshHandle)
+        : m_library(&library)
+        , m_meshHandle(meshHandle)
     {
     }
 
-    YalnMesh* mesh() const override { return m_mesh; }
+    YalnMesh* mesh() const override;   // 解析失败（句柄失效）返回 nullptr
+    YalnMeshHandle meshHandle() const { return m_meshHandle; }
 
     glm::mat4 localMatrix() const override
     {
@@ -135,8 +143,9 @@ public:
     const Eigen::Quaternionf& orientation() const { return m_orientation; }
 
 private:
-    YalnMesh* m_mesh = nullptr;   // 非拥有引用
-    bool      m_visible = true;
+    YalnMeshLibrary* m_library = nullptr;   // 非拥有引用（生命周期长于本对象）
+    YalnMeshHandle         m_meshHandle;
+    bool                   m_visible = true;
 
     YalnMaterialHandle m_material = YALN_DEFAULT_MATERIAL;
     std::vector<YalnMaterialHandle> m_overlayMaterials;

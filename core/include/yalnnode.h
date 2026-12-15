@@ -294,19 +294,11 @@ public:
 
     Type nodeType() const override { return Type::Rotate; }
 
-    // 一次设置轴角旋转（自动归一化轴）
+    // 一次设置轴角旋转（自动归一化轴）；增量旋转走 base 的 rotate()/rotateWorld()
     void setAxisAngle(const Eigen::Vector3f& axis, float angleRadians)
     {
         setOrientation(axisAngleToQuat(axis, angleRadians));
     }
-
-    // 增量旋转走 base 的 rotate()/rotateWorld()（四元数复合，无死锁）
-    // 兼容旧欧拉入口
-    void setAxis(const Eigen::Vector3f& axis)    { m_lastAxis = axis; }
-    void setAngle(float angleRadians)            { setAxisAngle(m_lastAxis, angleRadians); }
-
-private:
-    Eigen::Vector3f m_lastAxis{ Eigen::Vector3f::UnitZ() };   // setAngle 单独调用时的轴
 };
 
 // 缩放节点：非均匀/均匀缩放便捷入口

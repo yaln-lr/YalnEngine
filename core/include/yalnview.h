@@ -21,6 +21,7 @@
 class IYalnFramePipeline;
 
 // 组合的各个子系统：接口 + 默认实现（默认实现可整体替换）
+#include "yalnrenderworld.h"
 #include "yalnvulkaninstance.h"
 #include "yalnsurface.h"
 #include "yalndevice.h"
@@ -34,11 +35,13 @@ class IYalnFramePipeline;
 //  YalnView
 //  职责：仅做「编排 + 对外门面」。
 //    - 按顺序驱动各子系统初始化（不变的流程）；
-//    - 子系统以 IYalnXxx 接口指针持有，默认实现可整体替换（继承扩展）；
-//    - 各子系统行为可通过 XxxConfig 结构体定制（配置扩展）；
-//    - 初始化前做组合合理性校验（validateConfig）。
+//    - 各子系统行为通过 XxxConfig 结构体定制（配置扩展）；
+//    - 帧策略通过 setFramePipeline() 注入（唯一的实现替换入口）；
+//    - 初始化前由 YalnConfigValidator 做组合合理性校验。
 //
-//  替换实现：setInstance/setSurface/... 必须在 initVulkan 之前调用。
+//  设计说明：子系统实现注入（setInstance/setDevice/...）已移除。
+//  这些接口在项目内零调用，且每条 setXxx 都会让门面多知道一个子系统细节；
+//  需要替换后端时，直接在派生类里重写 createXxx/初始化流程即可。
 // ============================================================================
 class YALN_CORE_EXPORT YalnView
 {
@@ -52,22 +55,8 @@ public:
     // 按顺序初始化全部 Vulkan 子系统（失败时查看 lastError()）
     bool initVulkan(std::string_view appName);
 
-    void printCapacity();
-
-    // ==================== 实现替换（继承扩展）====================
-    // 注入自定义实现，接管所有权；仅可在 initVulkan 之前调用。
-    // 传入 nullptr 会被忽略并保持默认实现。
-    bool setInstance(std::unique_ptr<IYalnInstance> inst);
-    bool setSurface(std::unique_ptr<IYalnSurface> surf);
-    bool setDevice(std::unique_ptr<IYalnDevice> dev);
-    bool setSwapChain(std::unique_ptr<IYalnSwapChain> swapChain);
-    bool setRenderPass(std::unique_ptr<IYalnRenderPass> renderPass);
-    bool setShaderProgram(std::unique_ptr<IYalnShaderProgram> program);
-    bool setPipeline(std::unique_ptr<IYalnPipeline> pipeline);
-    bool setRenderer(std::unique_ptr<IYalnRenderer> renderer);
-    bool setScene(std::unique_ptr<IYalnScene> scene);
-
-    // 帧级策略：初始化前保存，初始化时转交渲染器；初始化后直接热替换。
+    // ==================== 帧策略注入（唯一的实现替换入口）====================
+    // 初始化前保存，初始化时转交渲染器；初始化后直接热替换。
     bool setFramePipeline(std::unique_ptr<IYalnFramePipeline> pipeline);
 
     // ==================== 配置注入（配置扩展）====================
@@ -82,17 +71,14 @@ public:
         m_pipelineConfig.fragShaderPath = fragPath;
     }
 
-    // 相机（保留旧拼写 setCameta 以兼容现有调用）
-    void          setCameta(YalnCameraPtr camera);
-    YalnCameraPtr camera() const    { return m_camera_ptr; }
-    YalnCameraPtr getCamera() const { return m_camera_ptr; }
+    // 相机
+    void          setCamera(YalnCameraPtr camera);
+    YalnCameraPtr camera() const { return m_camera_ptr; }
 
-    // 场景
-    void addMesh(YalnMesh* mesh);
-    void clearMeshes();
-    bool isMeshReady() const;
+    // 清空场景（等待设备空闲后重置场景树，绘制项/GPU 缓冲一并释放）
+    void clearScene();
 
-    // 手动重建场景 GPU 缓冲（直接操作场景树后调用；addMesh 路径会自动重建）
+    // 手动重建场景 GPU 缓冲（直接操作场景树后调用）
     bool rebuildScene();
 
     // ==================== 子系统访问 ====================
@@ -110,9 +96,14 @@ public:
     IYalnShaderProgram* shaderProgram() const { return m_shaderProgram.get(); }
     IYalnFramePipeline* framePipeline() const;
 
-    // 资源库（初始化后可用）：注册额外 PSO、创建材质
-    YalnPipelineLibrary* pipelineLibrary() const;
-    YalnMaterialLibrary* materialLibrary() const;
+    // 应用级资源（初始化后可用）：PSO / 材质 / 纹理 / 网格的统一入口
+    YalnRenderResources*       resources() const;
+    YalnPipelineLibrary*       pipelineLibrary() const;
+    YalnMaterialLibrary*       materialLibrary() const;
+    YalnMeshLibrary*           meshLibrary() const;
+
+    // 注册网格（接管所有权，返回句柄）；网格是纯 CPU 资源，无需等待初始化。
+    YalnMeshHandle createMesh(std::unique_ptr<YalnMesh> mesh) const;
 
     // 便捷扩展：使用当前着色器程序创建一条新 PSO 并登记。
     // 需要不同着色器时，自行创建 IYalnPipeline 后调用 pipelineLibrary()->addPipeline()。
@@ -154,11 +145,6 @@ protected:
 
 private:
     bool createVulkanInstance(std::string_view appName);
-    void createMeshBuffers();
-
-    // 组合合理性校验：依赖设备/交换链信息，在两者创建后、子系统创建前调用。
-    // 返回 false 时 issues 中给出全部问题（而非首个即停）。
-    bool validateConfig(std::vector<std::string>& issues);
 
     // ------------------------------------------------------------------
     // 成员声明顺序 = 创建顺序；析构逆序，保证 instance 最后销毁。
@@ -177,6 +163,9 @@ private:
     std::unique_ptr<IYalnFramePipeline> m_framePipeline;
     std::unique_ptr<IYalnRenderer>   m_renderer    = std::make_unique<YalnRenderer>();
     std::unique_ptr<IYalnScene>      m_scene       = std::make_unique<YalnScene>();
+
+    // 场景的 GPU 驻留视图（与场景图分离；rebuildScene 时全量同步）
+    YalnRenderWorld m_renderWorld;
 
     // 可插拔配置（默认值与原行为完全一致）
     YalnRenderPassConfig m_renderPassConfig = YalnRenderPassConfig::makeDefault();

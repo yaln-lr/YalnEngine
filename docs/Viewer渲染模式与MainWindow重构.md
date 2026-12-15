@@ -144,7 +144,7 @@ YalnPipelineHandle createPipeline(const YalnPipelineConfig& config,
 
 叠加绘制由 `YalnMaterialOverlayPass(YalnPassKind::Outline)` 完成，它在 `YalnForwardFramePipeline` 构造时就常驻在 Opaque 之后，没有 enable 开关。它：
 
-- 遍历 `context.scene->drawItems()` 的 `overlayMaterials[]`；
+- 遍历 `*context.drawItems()` 的 `overlayMaterials[0 .. overlayCount)`；
 - 每个叠加材质按 `pipelineForPass(Outline)` 解析管线（线框材质即线框 PSO）；
 - push constants 使用材质自身的 `baseColor`（线框为青绿色）；
 - 没有任何叠加材质时解析结果为空，不录制任何绘制命令。
@@ -183,25 +183,25 @@ YalnPipelineHandle createPipeline(const YalnPipelineConfig& config,
 struct YalnSceneAsset
 {
     std::unique_ptr<YalnNode>               root;
-    std::vector<std::unique_ptr<YalnMesh>>  meshes;
     std::vector<std::unique_ptr<YalnLight>> lights;
 };
 
 class YalnSceneFactory
 {
 public:
-    static YalnSceneAsset createVillage();
+    static YalnSceneAsset createVillage(YalnMeshLibrary&         meshes,
+                                        const YalnVillageMaterials* mats = nullptr);
     static YalnSceneAsset createEmpty();
 };
 ```
 
 设计要点：
 
-- `YalnMesh` 在场景树中只以裸指针被引用，所以网格所有权必须由 `YalnSceneAsset` 持有；
+- 网格所有权上移到 `YalnMeshLibrary`（应用级资源，由 `YalnRenderResources` 持有），场景树里的绘制项只保存「库引用 + `YalnMeshHandle`」，因此 asset 可以随意移动/销毁，也不会留下悬空裸指针；
 - 灯光由 asset 收集，调用方再逐个移入 `IYalnScene`；
 - 工厂不接触 Vulkan / Renderer，只产出纯数据；
 - `YalnMainWin::onLoadVillage()` 负责：
-  `waitIdle → createVillage → scene.clear → setRoot → addLight → 持有 asset → rebuildScene`。
+  `clearScene（waitIdle + 重置场景树 + 释放 GPU 驻留） → meshes->clear() → createVillage(*meshes) → setRoot → addLight → rebuildScene`。
 
 加载后的场景统计：
 

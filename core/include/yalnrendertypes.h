@@ -79,14 +79,17 @@ private:
 struct YalnPipelineTag;
 struct YalnMaterialTag;
 struct YalnTextureTag;
+struct YalnMeshTag;
 
 using YalnPipelineHandle = YalnHandle<YalnPipelineTag>;
 using YalnMaterialHandle = YalnHandle<YalnMaterialTag>;
 using YalnTextureHandle  = YalnHandle<YalnTextureTag>;
+using YalnMeshHandle     = YalnHandle<YalnMeshTag>;
 
 inline constexpr YalnPipelineHandle YALN_INVALID_PIPELINE{};
 inline constexpr YalnMaterialHandle YALN_INVALID_MATERIAL{};
 inline constexpr YalnTextureHandle  YALN_INVALID_TEXTURE{};
+inline constexpr YalnMeshHandle     YALN_INVALID_MESH{};
 inline constexpr YalnPipelineHandle YALN_DEFAULT_PIPELINE{0u};
 inline constexpr YalnMaterialHandle YALN_DEFAULT_MATERIAL{0u};
 // 槽位 0 = 白色兜底纹理：无贴图材质统一走槽 0，描述符数组全部槽位始终有效
@@ -143,8 +146,6 @@ private:
 };
 
 inline constexpr YalnPassMask YALN_PASS_ALL{0xFFFFFFFFu};
-// 兼容别名：旧代码使用 YALN_PASS_MASK_ALL
-inline constexpr YalnPassMask YALN_PASS_MASK_ALL = YALN_PASS_ALL;
 
 [[nodiscard]] constexpr YalnPassMask passMask(YalnPassKind kind) noexcept
 {

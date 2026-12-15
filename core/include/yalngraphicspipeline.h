@@ -33,17 +33,11 @@ public:
                 const YalnPipelineConfig&   config,
                 const IYalnShaderProgram&   shaderProgram) override;
 
-    // 兼容路径：按 config.vertShaderPath/fragShaderPath 内部自建
-    // YalnSpirvShaderProgram（与旧 vertPath/fragPath 重载等价）
+    // 便捷路径：按 config.vertShaderPath/fragShaderPath 内部自建
+    // YalnSpirvShaderProgram（调用方无需先构造着色器程序）
     bool create(const IYalnDevice&          device,
                 const vk::raii::RenderPass& renderPass,
                 const YalnPipelineConfig&   config);
-
-    // 兼容旧接口：仅指定两个着色器路径，其余使用默认配置
-    bool create(const IYalnDevice&          device,
-                const vk::raii::RenderPass& renderPass,
-                const std::string&          vertPath,
-                const std::string&          fragPath);
 
     void destroy() override;
 

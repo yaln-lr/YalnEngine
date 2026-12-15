@@ -47,6 +47,7 @@ class YalnMesh;
 class IYalnFramePipeline;
 class YalnPipelineLibrary;
 class YalnMaterialLibrary;
+class YalnRenderResources;
 
 // ============================================================================
 //  共享值类型
@@ -127,7 +128,7 @@ struct YALN_CORE_EXPORT YalnPipelineConfig {
     std::vector<vk::DescriptorSetLayoutBinding> descriptorBindings;  // 空 = 无描述符
 
     // 语义化顶点布局（推荐）。设置后优先使用，自动转为 Vulkan 描述。
-    // 未设置时回退到下面的兼容字段，两者都未设置时默认 YalnVertexPC。
+    // 未设置时回退到下面的兼容字段，两者都未设置时取 defaultForwardVertexLayout()。
     std::optional<YalnVertexLayout> vertexLayout;
 
     // 兼容字段：直接填 Vulkan 描述。vertexLayout 优先于它们。
@@ -174,8 +175,12 @@ struct YALN_CORE_EXPORT YalnGpuMesh {
     uint32_t   indexCount = 0;
 };
 
+// 单个绘制项可携带的叠加材质上限（超出部分忽略并告警）。
+// 用定长数组而非 vector：绘制项每帧重建（数百项），避免逐项堆分配。
+inline constexpr std::uint32_t YALN_MAX_OVERLAY_MATERIALS = 4;
+
 // 一次 draw call 的全部信息：GPU 缓冲 + 世界矩阵 + 材质/Pass 选择
-// （同一网格多处实例共享同一份 GPU 缓冲；由场景 update() 收集生成）
+// （同一网格多处实例共享同一份 GPU 缓冲；由 YalnRenderWorld 生成）
 struct YALN_CORE_EXPORT YalnDrawItem {
     const YalnGpuMesh* gpuMesh = nullptr;
     glm::mat4          world{ 1.0f };
@@ -184,8 +189,9 @@ struct YALN_CORE_EXPORT YalnDrawItem {
     YalnMaterialHandle material = YALN_DEFAULT_MATERIAL;
 
     // 额外叠加材质：由对应 passMask 的逻辑 Pass 在 Opaque 之后叠加绘制。
-    // 每帧由 scene.update() 从 drawable 拷贝，属于每帧快照。
-    std::vector<YalnMaterialHandle> overlayMaterials;
+    // 每帧由 YalnRenderWorld 从 drawable 拷贝，属于每帧快照；定长存储无堆分配。
+    std::array<YalnMaterialHandle, YALN_MAX_OVERLAY_MATERIALS> overlayMaterials{};
+    std::uint8_t overlayCount = 0;
 
     // 该绘制项参与的 Pass 位掩码（默认全部 Pass）
     YalnPassMask passMask = YALN_PASS_ALL;
@@ -428,13 +434,14 @@ public:
 };
 
 // ============================================================================
-//  IYalnScene —— 场景容器（场景树 + GPU 缓冲）
+//  IYalnScene —— 场景容器（纯 CPU 场景树）
 //
 //  场景 = 一棵以 root 为根的节点树（YalnNode/YalnGroupNode/YalnLeafNode）。
-//  update() 每帧自顶向下重算世界矩阵并生成绘制项列表（drawItems），
-//  渲染器据此逐项绘制；相同网格的多个实例共享同一份 GPU 缓冲。
+//  update() 每帧自顶向下重算世界矩阵并收集可绘制实例（instances）；
+//  GPU 驻留与绘制项生成由 YalnRenderWorld 负责，本接口不依赖 Vulkan。
 // ============================================================================
 class YalnNode;
+struct YalnDrawableInstance;
 
 class YALN_CORE_EXPORT IYalnScene
 {
@@ -442,15 +449,16 @@ public:
     virtual ~IYalnScene() = default;
 
     // ---- 场景树 ----
-    // 替换根节点（接管所有权，整棵旧树被销毁，GPU 缓冲需重新 build）
+    // 替换根节点（接管所有权，整棵旧树被销毁）
     virtual void setRoot(std::unique_ptr<YalnNode> root) = 0;
     virtual YalnNode* root() = 0;
 
-    // 每帧调用（渲染器 drawFrame 开头）：重算世界矩阵 + 收集绘制项。
+    // 每帧调用：重算世界矩阵 + 收集可绘制实例。
     // cameraPosition 供公告板等行为节点使用。
     virtual void update(const glm::vec3& cameraPosition = glm::vec3(0.0f)) = 0;
-    // update() 之后有效；渲染器按此列表逐项绘制
-    virtual const std::vector<YalnDrawItem>& drawItems() const = 0;
+
+    // update() 之后有效；YalnRenderWorld 据此生成绘制项
+    virtual const std::vector<YalnDrawableInstance>& instances() const = 0;
 
     // ---- 灯光 ----
     // 场景级光源（Ambient/Directional/Point/Spot），场景拥有所有权；
@@ -458,21 +466,24 @@ public:
     virtual void addLight(std::unique_ptr<YalnLight> light) = 0;
     virtual const std::vector<std::unique_ptr<YalnLight>>& lights() const = 0;
 
-    // ---- 兼容扁平接口：直接挂一个网格到根节点（等价于根节点下一个绘制项）----
-    virtual void addMesh(YalnMesh* mesh) = 0;
-
-    // 清空场景树与全部 GPU 缓冲（根节点重置为新的组节点）
+    // 清空场景树与光源（GPU 驻留由调用方另行清理，见 YalnRenderWorld::clear）
     virtual void clear() = 0;
 
     virtual bool isEmpty() const = 0;   // 整棵树没有任何绘制项
-    virtual bool isReady() const = 0;   // GPU 缓冲已构建且有可绘制内容
+};
 
-    // 遍历场景树收集唯一网格并重建全部 GPU 缓冲（调用方需先让设备空闲）
-    virtual bool buildGpuBuffers(const IYalnDevice& device, const vk::raii::CommandPool& commandPool) = 0;
-
-    // 去重后的唯一网格列表（buildGpuBuffers 后有效，兼容旧查询）
-    virtual const std::vector<YalnMesh*>&   meshes()    const = 0;
-    virtual const std::vector<YalnGpuMesh>& gpuMeshes() const = 0;
+// ============================================================================
+//  YalnFrameInput —— 一帧的只读渲染输入
+//
+//  由 YalnView 在 drawFrame 前准备好（场景 update → 渲染世界 buildFrame），
+//  渲染器与 Pass 只消费该结构，不再直接依赖 IYalnScene / 场景树。
+//  指针在 drawFrame 期间有效，实现不得保存。
+// ============================================================================
+struct YALN_CORE_EXPORT YalnFrameInput
+{
+    const std::vector<YalnDrawItem>*                   drawItems = nullptr;
+    const std::vector<std::unique_ptr<YalnLight>>*     lights    = nullptr;
+    YalnCamera*                                        camera    = nullptr;
 };
 
 // ============================================================================
@@ -492,12 +503,10 @@ public:
     virtual bool recreate(const IYalnSwapChain& swapChain, const IYalnPipeline& pipeline) = 0;
     virtual void shutdown() = 0;
 
-    // 开头会调用 scene.update() 重算世界矩阵与绘制项
+    // 只消费已经准备好的帧输入（场景更新与绘制项生成由调用方完成）
     virtual YalnFrameResult drawFrame(const IYalnSwapChain&  swapChain,
-                                      const IYalnPipeline&   pipeline,
                                       const IYalnRenderPass& renderPass,
-                                      IYalnScene&            scene,
-                                      const YalnCameraPtr&   camera) = 0;
+                                      const YalnFrameInput&  input) = 0;
 
     // 供场景上传网格缓冲时复用
     virtual const vk::raii::CommandPool& commandPool() const = 0;
@@ -521,6 +530,10 @@ public:
     }
 
     virtual IYalnFramePipeline* framePipeline() const { return nullptr; }
+
+    // 应用级资源聚合（PSO / 材质 / 纹理）：自定义渲染器可返回 nullptr。
+    virtual YalnRenderResources*       resources()       { return nullptr; }
+    virtual const YalnRenderResources* resources() const { return nullptr; }
 
     virtual YalnPipelineLibrary*       pipelineLibrary()       { return nullptr; }
     virtual const YalnPipelineLibrary* pipelineLibrary() const { return nullptr; }

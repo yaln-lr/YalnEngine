@@ -1,3 +1,4 @@
+#include "../include/yalnlog.h"
 #include "../include/yalnshader.h"
 
 #include <fstream>
@@ -27,7 +28,7 @@ bool YalnSpirvShader::load(const vk::raii::Device& device)
     }
     catch (const std::exception& e)
     {
-        std::cerr << "[YalnSpirvShader:" << toString(m_stage) << "] " << e.what() << std::endl;
+        YalnLog::error() << "[YalnSpirvShader:" << toString(m_stage) << "] " << e.what() << std::endl;
         return false;
     }
 

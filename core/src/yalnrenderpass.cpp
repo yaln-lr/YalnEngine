@@ -1,4 +1,5 @@
-﻿#include "../include/yalnrenderpass.h"
+#include "../include/yalnlog.h"
+#include "../include/yalnrenderpass.h"
 #include "../include/yalndevice.h"
 #include "../include/yalnswapchain.h"
 
@@ -55,7 +56,7 @@ bool YalnRenderPass::create(const IYalnDevice& device,
         m_depthFormat = findDepthFormat(device);
         if (m_depthFormat == vk::Format::eUndefined)
         {
-            std::cerr << "[YalnRenderPass] 设备不支持任何深度格式，无法启用深度附件" << std::endl;
+            YalnLog::error() << "[YalnRenderPass] 设备不支持任何深度格式，无法启用深度附件" << std::endl;
             return false;
         }
 

@@ -26,10 +26,12 @@
 #include <vector>
 
 #include "global_type.h"
+#include "yalnfrustum.h"
 #include "yalninterfaces.h"
 
 class IYalnScene;
 class IYalnDevice;
+class YalnCamera;
 class YalnMesh;
 
 class YALN_CORE_EXPORT YalnRenderWorld
@@ -49,9 +51,20 @@ public:
 
     // 每帧：由场景实例生成绘制项（绑定 GPU 缓冲 + 材质/Pass 快照）。
     // 场景需先 update() 以刷新世界矩阵。
-    void buildFrame(const IYalnScene& scene);
+    // camera 非空且开启剔除时，按相机视锥剔除包围盒在视锥外的实例；
+    // 没有有效包围盒的实例一律保留（保守）。
+    void buildFrame(const IYalnScene& scene, YalnCamera* camera = nullptr);
 
     const std::vector<YalnDrawItem>& drawItems() const { return m_drawItems; }
+
+    // ---- 视锥剔除 ----
+    void setFrustumCullingEnabled(bool enabled) { m_frustumCulling = enabled; }
+    bool isFrustumCullingEnabled() const { return m_frustumCulling; }
+
+    // 上一帧统计：提交绘制项数 / 被剔除数 / 场景实例总数
+    std::size_t lastVisibleCount() const { return m_drawItems.size(); }
+    std::size_t lastCulledCount() const { return m_lastCulled; }
+    std::size_t lastInstanceCount() const { return m_lastInstances; }
 
     const std::vector<YalnGpuMesh>& gpuMeshes() const { return m_gpuMeshes; }
     const YalnGpuMesh* gpuMeshFor(const YalnMesh* mesh) const;
@@ -66,6 +79,10 @@ private:
     std::unordered_map<const YalnMesh*, std::size_t> m_meshToGpu;
 
     std::vector<YalnDrawItem> m_drawItems;   // buildFrame() 后有效
+
+    bool        m_frustumCulling = true;      // 默认开启，可运行时关闭做对照
+    std::size_t m_lastCulled = 0;
+    std::size_t m_lastInstances = 0;
 };
 
 #endif // YALN_RENDER_WORLD_H

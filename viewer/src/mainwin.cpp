@@ -285,8 +285,11 @@ void YalnMainWin::connectSignals()
                     int fps = frameCount - m_lastFrameCount;
                     m_lastFrameCount = frameCount;
                     m_fpsTimer.restart();
-                    showStatus(QString("Frame: %1 | FPS: %2")
-                                   .arg(frameCount).arg(fps));
+                    const YalnView::DrawStats stats = m_viewer->drawStats();
+                    showStatus(QString("Frame: %1 | FPS: %2 | Draw: %3/%4 | Culled: %5")
+                                   .arg(frameCount).arg(fps)
+                                   .arg(stats.visible).arg(stats.instances)
+                                   .arg(stats.culled));
                 }
             });
 

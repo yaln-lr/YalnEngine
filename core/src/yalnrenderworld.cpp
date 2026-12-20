@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "../include/yalnbuffer.h"
+#include "../include/yalncamera.h"
 #include "../include/yalnlog.h"
 #include "../include/yalnmesh.h"
 #include "../include/yalnscene.h"
@@ -87,12 +88,22 @@ bool YalnRenderWorld::sync(const IYalnScene&           scene,
     return !m_gpuMeshes.empty();
 }
 
-void YalnRenderWorld::buildFrame(const IYalnScene& scene)
+void YalnRenderWorld::buildFrame(const IYalnScene& scene, YalnCamera* camera)
 {
     m_drawItems.clear();
+    m_lastCulled = 0;
 
     const std::vector<YalnDrawableInstance>& instances = scene.instances();
+    m_lastInstances = instances.size();
     m_drawItems.reserve(instances.size());
+
+    // 视锥剔除：从相机 viewProj 提取平面。camera 为空或关闭剔除时退化为全量提交。
+    const bool doCull = m_frustumCulling && camera != nullptr;
+    YalnFrustum frustum;
+    if (doCull)
+    {
+        frustum.setFromViewProjection(camera->getMatrix());
+    }
 
     for (const YalnDrawableInstance& instance : instances)
     {
@@ -154,6 +165,15 @@ void YalnRenderWorld::buildFrame(const IYalnScene& scene)
                 item.boundsMin = glm::min(item.boundsMin, worldCorner);
                 item.boundsMax = glm::max(item.boundsMax, worldCorner);
             }
+            item.boundsValid = true;
+        }
+
+        // 视锥剔除：仅对有有效包围盒的实例生效；无包围盒一律保留（保守）
+        if (doCull && item.boundsValid &&
+            !frustum.intersectsAABB(item.boundsMin, item.boundsMax))
+        {
+            ++m_lastCulled;
+            continue;
         }
 
         m_drawItems.push_back(std::move(item));

@@ -390,7 +390,7 @@ void YalnView::drawFrame()
         return;
     }
     m_scene->update(m_camera_ptr->getPosition());
-    m_renderWorld.buildFrame(*m_scene);
+    m_renderWorld.buildFrame(*m_scene, m_camera_ptr.get());
     input.drawItems = &m_renderWorld.drawItems();
     input.lights    = &m_scene->lights();
     input.camera    = m_camera_ptr.get();

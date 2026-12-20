@@ -200,9 +200,11 @@ struct YALN_CORE_EXPORT YalnDrawItem {
     YalnPipelineHandle pipelineOverride = YALN_INVALID_PIPELINE;
 
     // 调试/剔除用：源网格与世界空间包围盒
+    // boundsValid=false 表示网格不提供局部包围盒，视锥剔除时一律保留（保守）
     const YalnMesh* mesh = nullptr;
     glm::vec3       boundsMin{ 0.0f };
     glm::vec3       boundsMax{ 0.0f };
+    bool            boundsValid = false;
 };
 
 // ============================================================================

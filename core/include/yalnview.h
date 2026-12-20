@@ -96,6 +96,28 @@ public:
     IYalnShaderProgram* shaderProgram() const { return m_shaderProgram.get(); }
     IYalnFramePipeline* framePipeline() const;
 
+    // 视锥剔除统计（上一帧）：可见绘制项数 / 被剔除数 / 实例总数
+    struct DrawStats
+    {
+        std::size_t visible;
+        std::size_t culled;
+        std::size_t instances;
+    };
+    DrawStats drawStats() const
+    {
+        return { m_renderWorld.lastVisibleCount(),
+                 m_renderWorld.lastCulledCount(),
+                 m_renderWorld.lastInstanceCount() };
+    }
+    void setFrustumCullingEnabled(bool enabled)
+    {
+        m_renderWorld.setFrustumCullingEnabled(enabled);
+    }
+    bool isFrustumCullingEnabled() const
+    {
+        return m_renderWorld.isFrustumCullingEnabled();
+    }
+
     // 应用级资源（初始化后可用）：PSO / 材质 / 纹理 / 网格的统一入口
     YalnRenderResources*       resources() const;
     YalnPipelineLibrary*       pipelineLibrary() const;

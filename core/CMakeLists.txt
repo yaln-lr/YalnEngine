@@ -19,7 +19,8 @@ set(YALN_CORE_SRCS
     ./src/yalndrawable.cpp         # 绘制项（库+句柄解析网格）
     ./src/yalnmeshlibrary.cpp      # 网格资源注册表
     ./src/yalnscene.cpp            # 场景图（纯 CPU：节点树 + 实例收集）
-    ./src/yalnrenderworld.cpp      # 渲染世界（网格 GPU 驻留 + 绘制项生成）
+    ./src/yalnrenderworld.cpp      # 渲染世界（网格 GPU 驻留 + 绘制项生成 + 视锥剔除）
+    ./src/yalnfrustum.cpp          # 视锥体（平面提取 + AABB 测试）
     ./src/yalnrenderer.cpp         # 命令缓冲 / 同步 / UBO / 描述符 / drawFrame
     ./src/yalnrenderresources.cpp  # 应用级资源聚合（PSO / 材质 / 纹理）
     ./src/yalnpipelinelibrary.cpp  # PSO 注册表
@@ -55,6 +56,7 @@ set(YALN_CORE_HDRS
     ./include/yalnbuffer.h
     ./include/yalnscene.h
     ./include/yalnrenderworld.h
+    ./include/yalnfrustum.h
     ./include/yalnrenderer.h
     ./include/yalnrenderresources.h
     ./include/yalnrendertypes.h

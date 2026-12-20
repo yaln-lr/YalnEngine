@@ -1,12 +1,19 @@
 #include "../include/mainwin.h"
 
 #include "../include/qtviewer.h"
+#include "../include/yalsplithandle.h"
 #include "../include/yalnscenefactory.h"
 #include "../include/yalnrendermodecontroller.h"
 
+#include "yalnforwardpipeline.h"
+
 #include <QAction>
+#include <QComboBox>
+#include <QDockWidget>
 #include <QActionGroup>
 #include <QApplication>
+#include <QSignalBlocker>
+#include <QResizeEvent>
 #include <QElapsedTimer>
 #include <QFrame>
 #include <QKeySequence>
@@ -16,7 +23,10 @@
 #include <QMessageBox>
 #include <QShortcut>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QPushButton>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
 #include <QWidget>
 
 #include "yalndrawable.h"
@@ -69,11 +79,16 @@ void YalnMainWin::buildUi()
     // QWindow 不能直接 addWidget；用 createWindowContainer 嵌入 Qt 布局。
     // 容器接管 QWindow 的所有权，m_viewer 仍用于信号/接口调用。
     m_viewer = new QtViewer();
-    QWidget* viewerContainer = QWidget::createWindowContainer(m_viewer, centralFrame);
+    m_viewerContainer = QWidget::createWindowContainer(m_viewer, centralFrame);
+    QWidget* viewerContainer = m_viewerContainer;
     viewerContainer->setMinimumSize(640, 480);
     viewerContainer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     viewerContainer->setFocusPolicy(Qt::StrongFocus);
     layout->addWidget(viewerContainer, 1);
+
+    // 分屏竖线手柄：覆盖在 viewer 容器之上，只占竖线附近窄条，不干扰相机操作
+    m_splitHandle = new YalnSplitHandle(centralFrame);
+    m_splitHandle->hide();
 
     m_statusLabel = new QLabel("Ready | FPS: --", centralFrame);
     m_statusLabel->setAlignment(Qt::AlignCenter);
@@ -120,6 +135,12 @@ void YalnMainWin::buildUi()
         m_modeGroup->addAction(action);
     }
 
+    // 分屏对比开关：点击后在渲染区添加可拖动竖线
+    QAction* splitAction = viewMenu->addAction(QString::fromUtf8("分屏对比(&C)"));
+    splitAction->setCheckable(true);
+    splitAction->setShortcut(QKeySequence("C"));
+    splitAction->setObjectName("splitAction");
+
     // ---- 场景菜单 ----
     QMenu* sceneMenu = menuBar->addMenu(QString::fromUtf8("场景(&S)"));
     QAction* loadAction = sceneMenu->addAction(QString::fromUtf8("加载村庄场景"));
@@ -135,6 +156,69 @@ void YalnMainWin::buildUi()
 
     resetAction->setObjectName("resetAction");
     toggleRotateAction->setObjectName("toggleRotateAction");
+
+    // ---- 右侧分屏属性面板（默认隐藏，开启分屏时显示）----
+    buildSplitPanel(this);
+}
+
+void YalnMainWin::buildSplitPanel(QWidget* parent)
+{
+    QDockWidget* dock = new QDockWidget(QString::fromUtf8("分屏对比 · 属性"), parent);
+    dock->setObjectName("splitDock");
+    dock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
+
+    QWidget* panel = new QWidget(dock);
+    QVBoxLayout* panelLayout = new QVBoxLayout(panel);
+    panelLayout->setContentsMargins(6, 6, 6, 6);
+
+    m_splitToggle = new QPushButton(QString::fromUtf8("启用分屏对比"), panel);
+    m_splitToggle->setCheckable(true);
+    m_splitToggle->setObjectName("splitToggle");
+    panelLayout->addWidget(m_splitToggle);
+
+    m_splitTree = new QTreeWidget(panel);
+    m_splitTree->setColumnCount(2);
+    m_splitTree->setHeaderLabels({ QString::fromUtf8("属性"), QString::fromUtf8("值") });
+    m_splitTree->setRootIsDecorated(true);
+    m_splitTree->setObjectName("splitTree");
+
+    QTreeWidgetItem* leftRoot = new QTreeWidgetItem(m_splitTree,
+        { QString::fromUtf8("左侧视图") });
+    QTreeWidgetItem* rightRoot = new QTreeWidgetItem(m_splitTree,
+        { QString::fromUtf8("右侧视图") });
+    leftRoot->setExpanded(true);
+    rightRoot->setExpanded(true);
+
+    struct ModeEntryHelper { YalnRenderMode mode; QString label; };
+    auto addModeRow = [this](QTreeWidgetItem* root, const QString& label, QComboBox** out) {
+        QTreeWidgetItem* row = new QTreeWidgetItem(root, { label });
+        QComboBox* combo = new QComboBox(m_splitTree);
+        const ModeEntryHelper entries[] = {
+            { YalnRenderMode::Normal,        QString::fromUtf8("正常渲染") },
+            { YalnRenderMode::WhiteModel,    QString::fromUtf8("白膜渲染") },
+            { YalnRenderMode::Wireframe,     QString::fromUtf8("网格渲染") },
+            { YalnRenderMode::WhiteAndWire,  QString::fromUtf8("白膜+网格") },
+            { YalnRenderMode::NormalAndWire, QString::fromUtf8("正常+网格") },
+        };
+        for (const auto& e : entries)
+        {
+            combo->addItem(e.label, static_cast<int>(e.mode));
+        }
+        m_splitTree->setItemWidget(row, 1, combo);
+        *out = combo;
+    };
+
+    addModeRow(leftRoot, QString::fromUtf8("渲染模式"), &m_leftModeCombo);
+    addModeRow(rightRoot, QString::fromUtf8("渲染模式"), &m_rightModeCombo);
+
+    // 默认：左侧正常渲染、右侧白膜渲染，突出对比效果
+    m_leftModeCombo->setCurrentIndex(static_cast<int>(YalnRenderMode::Normal));
+    m_rightModeCombo->setCurrentIndex(static_cast<int>(YalnRenderMode::WhiteModel));
+
+    panelLayout->addWidget(m_splitTree, 1);
+    dock->setWidget(panel);
+    addDockWidget(Qt::RightDockWidgetArea, dock);
+    dock->hide();
 }
 
 void YalnMainWin::connectSignals()
@@ -153,6 +237,17 @@ void YalnMainWin::connectSignals()
     connect(loadAction, &QAction::triggered, this, &YalnMainWin::onLoadVillage);
     connect(m_modeGroup, &QActionGroup::triggered,
             this, &YalnMainWin::onRenderModeTriggered);
+
+    // ---- 分屏对比 ----
+    QAction* splitAction = findChild<QAction*>("splitAction");
+    connect(splitAction, &QAction::toggled, this, &YalnMainWin::onToggleSplit);
+    connect(m_splitToggle, &QPushButton::toggled, this, &YalnMainWin::onToggleSplit);
+    connect(m_viewer, &QtViewer::splitRatioChanged,
+            this, &YalnMainWin::onSplitMoved);
+    connect(m_leftModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &YalnMainWin::onSplitModeChanged);
+    connect(m_rightModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &YalnMainWin::onSplitModeChanged);
 
     connect(demoAction, &QAction::triggered, [this]() {
         if (!m_viewer->isInitialized() || m_viewer->scene().isEmpty())
@@ -363,6 +458,134 @@ void YalnMainWin::onRenderModeTriggered(QAction* action)
                 break;
             }
         }
+    }
+}
+
+void YalnMainWin::onToggleSplit(bool enabled)
+{
+    m_splitEnabled = enabled;
+
+    // 同步两个开关（菜单 / 面板按钮）的勾选状态，避免互相触发时失步
+    QAction* splitAction = findChild<QAction*>("splitAction");
+    if (splitAction != nullptr && splitAction->isChecked() != enabled)
+    {
+        QSignalBlocker blocker(splitAction);
+        splitAction->setChecked(enabled);
+    }
+    if (m_splitToggle != nullptr && m_splitToggle->isChecked() != enabled)
+    {
+        QSignalBlocker blocker(m_splitToggle);
+        m_splitToggle->setChecked(enabled);
+    }
+
+    QDockWidget* dock = findChild<QDockWidget*>("splitDock");
+    if (dock != nullptr)
+    {
+        dock->setVisible(enabled);
+    }
+
+    m_splitHandle->setVisible(enabled);
+    m_viewer->setSplitDragging(enabled, m_splitRatio);
+
+    if (!enabled)
+    {
+        // 关闭分屏：从帧管线移除分屏配置，恢复整屏单遍渲染
+        YalnForwardFramePipeline* fp =
+            dynamic_cast<YalnForwardFramePipeline*>(m_viewer->framePipeline());
+        if (fp != nullptr)
+        {
+            fp->clearSplit();
+        }
+        layoutSplitHandle();
+        showStatus(QString::fromUtf8("分屏对比已关闭"));
+        return;
+    }
+
+    // 开启分屏：把场景恢复为「正常渲染」，两侧外观完全由材质覆盖决定，
+    // 这样全局渲染模式菜单不会与分屏模式互相干扰。
+    if (m_modeController != nullptr)
+    {
+        m_modeController->setMode(YalnRenderMode::Normal);
+    }
+    applySplitConfig();
+    layoutSplitHandle();
+    showStatus(QString::fromUtf8("分屏对比已开启：拖动竖线调整位置，右侧属性树设置两侧模式"));
+}
+
+void YalnMainWin::onSplitMoved(float ratio)
+{
+    m_splitRatio = ratio;
+    m_viewer->setSplitDragging(true, ratio);
+    m_splitHandle->setRatio(ratio);
+    layoutSplitHandle();
+    applySplitConfig();
+}
+
+void YalnMainWin::onSplitModeChanged()
+{
+    if (!m_splitEnabled)
+    {
+        return;
+    }
+    applySplitConfig();
+}
+
+void YalnMainWin::applySplitConfig()
+{
+    YalnForwardFramePipeline* fp =
+        dynamic_cast<YalnForwardFramePipeline*>(m_viewer->framePipeline());
+    if (fp == nullptr || m_modeController == nullptr || m_leftModeCombo == nullptr ||
+        m_rightModeCombo == nullptr)
+    {
+        showStatus(QString::fromUtf8("分屏不可用：帧策略不是 Forward 或未初始化"));
+        return;
+    }
+
+    const YalnRenderMode leftMode =
+        static_cast<YalnRenderMode>(m_leftModeCombo->currentData().toInt());
+    const YalnRenderMode rightMode =
+        static_cast<YalnRenderMode>(m_rightModeCombo->currentData().toInt());
+
+    const YalnModeMaterialSet leftMat = m_modeController->materialsFor(leftMode);
+    const YalnModeMaterialSet rightMat = m_modeController->materialsFor(rightMode);
+
+    YalnSplitConfig config;
+    config.enabled = true;
+    config.splitX = m_splitRatio;
+
+    auto copySet = [](const YalnModeMaterialSet& src, YalnMaterialOverride& dst) {
+        dst.primary = src.primary;
+        dst.overlayCount = src.overlayCount;
+        for (std::uint8_t i = 0; i < src.overlayCount; ++i)
+        {
+            dst.overlays[i] = src.overlays[i];
+        }
+    };
+    copySet(leftMat, config.left);
+    copySet(rightMat, config.right);
+
+    fp->setSplit(config);
+}
+
+void YalnMainWin::layoutSplitHandle()
+{
+    if (m_splitHandle == nullptr || m_viewerContainer == nullptr)
+    {
+        return;
+    }
+    const QRect host = m_viewerContainer->geometry();
+    const int x = host.x() + static_cast<int>(m_splitRatio * host.width())
+                  - m_splitHandle->width() / 2;
+    m_splitHandle->setGeometry(x, host.y(), m_splitHandle->width(), host.height());
+    m_splitHandle->raise();
+}
+
+void YalnMainWin::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    if (m_splitEnabled)
+    {
+        layoutSplitHandle();
     }
 }
 

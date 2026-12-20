@@ -30,6 +30,7 @@ endif()
 set(VIEWER_SOURCES
     src/main.cpp
     src/qtviewer.cpp
+    src/yalsplithandle.cpp
     src/mainwin.cpp
     src/yalnscenefactory.cpp
     src/yalnvillagetextures.cpp
@@ -40,6 +41,7 @@ set(VIEWER_SOURCES
 
 set(VIEWER_HEADERS
     include/qtviewer.h
+    include/yalsplithandle.h
     include/mainwin.h
     include/yalnscenefactory.h
     include/yalnvillagetextures.h

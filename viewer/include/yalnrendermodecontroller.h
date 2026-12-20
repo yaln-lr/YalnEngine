@@ -48,6 +48,46 @@ inline std::string_view toString(YalnRenderMode mode)
     return "未知";
 }
 
+// 渲染模式对应的材质解析结果（供分屏材质覆盖使用）。
+// primary 无效 = 保留原主材质；overlayCount=0 = 保留原叠加材质。
+struct YalnModeMaterialSet
+{
+    YalnMaterialHandle primary = YALN_INVALID_MATERIAL;
+    YalnMaterialHandle overlays[4]{};
+    std::uint8_t overlayCount = 0;
+};
+
+// 解析模式 → 材质句柄（不修改任何 drawable）。
+// 首次用到白膜/线框时会懒加载对应 PSO/材质；初始化前或材质不可用时
+// 返回 Normal（全无效），调用方应据此决定是否显示错误。
+inline YalnModeMaterialSet materialsForMode(YalnRenderMode mode,
+                                            YalnMaterialHandle white,
+                                            YalnMaterialHandle wire)
+{
+    YalnModeMaterialSet set;
+    switch (mode)
+    {
+        case YalnRenderMode::Normal:
+            break;
+        case YalnRenderMode::WhiteModel:
+            set.primary = white;
+            break;
+        case YalnRenderMode::Wireframe:
+            set.primary = wire;
+            break;
+        case YalnRenderMode::WhiteAndWire:
+            set.primary = white;
+            set.overlays[0] = wire;
+            set.overlayCount = 1;
+            break;
+        case YalnRenderMode::NormalAndWire:
+            set.overlays[0] = wire;
+            set.overlayCount = 1;
+            break;
+    }
+    return set;
+}
+
 // ============================================================================
 //  YalnRenderModeController
 //
@@ -68,6 +108,10 @@ public:
     std::string_view modeName() const { return toString(m_mode); }
 
     bool setMode(YalnRenderMode mode);
+
+    // 查询某模式对应的材质句柄（懒加载 PSO/材质，但不修改 drawable）。
+    // 分屏渲染用本方法取得左右两侧的模式材质，注入帧上下文的材质覆盖。
+    YalnModeMaterialSet materialsFor(YalnRenderMode mode);
 
     // 场景重建后调用：重新收集 drawable 及其原始材质状态。
     void refreshScene();

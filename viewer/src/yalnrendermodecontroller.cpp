@@ -92,6 +92,33 @@ YalnModeMaterial* YalnRenderModeController::wireMaterial()
     return m_wireMaterial.get();
 }
 
+YalnModeMaterialSet YalnRenderModeController::materialsFor(YalnRenderMode mode)
+{
+    YalnMaterialHandle white = YALN_INVALID_MATERIAL;
+    YalnMaterialHandle wire  = YALN_INVALID_MATERIAL;
+
+    if (mode == YalnRenderMode::WhiteModel || mode == YalnRenderMode::WhiteAndWire)
+    {
+        YalnModeMaterial* material = whiteMaterial();
+        if (material != nullptr)
+        {
+            white = material->handle();
+        }
+    }
+    if (mode == YalnRenderMode::Wireframe ||
+        mode == YalnRenderMode::WhiteAndWire ||
+        mode == YalnRenderMode::NormalAndWire)
+    {
+        YalnModeMaterial* material = wireMaterial();
+        if (material != nullptr)
+        {
+            wire = material->handle();
+        }
+    }
+
+    return materialsForMode(mode, white, wire);
+}
+
 void YalnRenderModeController::restoreDrawableStates()
 {
     for (const DrawableState& state : m_originalStates)

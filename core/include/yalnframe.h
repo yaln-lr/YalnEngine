@@ -3,6 +3,7 @@
 
 #include <vulkan/vulkan.hpp>
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -23,12 +24,28 @@
 //  通过 YalnView::setFramePipeline() 注入，YalnRenderer 本身保持稳定。
 // ============================================================================
 
+// 材质覆盖（分屏对比渲染）：绘制 Pass 在解析 item.material /
+// item.overlayMaterials 之前应用本覆盖。无效 primary 表示保留原主材质；
+// overlayCount=0 表示保留原叠加材质，>0 表示用覆盖列表替换。
+// 这是「同一份 drawItems 渲染两遍、每遍不同外观」的核心机制：
+// 场景树与绘制项保持不动，只在录制时替换材质解析结果。
+struct YALN_CORE_EXPORT YalnMaterialOverride
+{
+    YalnMaterialHandle primary = YALN_INVALID_MATERIAL;
+
+    std::array<YalnMaterialHandle, 4> overlays{};
+    std::uint8_t overlayCount = 0;
+};
+
 // 每帧录制时传给 FramePipeline / FramePass 的只读上下文。
 // 所有指针在 record() 期间有效，实现不得保存。
 struct YALN_CORE_EXPORT YalnFrameContext
 {
     vk::CommandBuffer commandBuffer = VK_NULL_HANDLE;
     uint32_t          imageIndex = 0;
+
+    // 非空时，绘制 Pass 按本覆盖替换材质（用于分屏左右不同模式）
+    const YalnMaterialOverride* materialOverride = nullptr;
 
     const IYalnSwapChain*  swapChain  = nullptr;
     const IYalnRenderPass* renderPass = nullptr;

@@ -36,6 +36,9 @@ signals:
     void errorOccurred(const QString& error);
     void escapePressed();
 
+    // 分屏竖线被拖动，ratio ∈ [0.02, 0.98]
+    void splitRatioChanged(float ratio);
+
 public slots:
     void onFrameTimeout();
 
@@ -61,6 +64,11 @@ private:
 public:
     // 公共访问方法
     void resetTransform();
+
+    // 分屏竖线拖动：启用后，鼠标在竖线附近按下会被识别为拖动而非相机旋转
+    void setSplitDragging(bool enabled, float ratio = 0.5f);
+    float splitRatio() const { return m_splitRatio; }
+
     void setAutoRotate(bool enabled) { m_autoRotate = enabled; }
     bool isAutoRotate() const { return m_autoRotate; }
     void setAutoRotateSpeed(float speed) { m_autoRotateSpeed = speed; }
@@ -79,6 +87,10 @@ private:
     float m_rotationSensitivity = 0.005f;
     float m_panSensitivity = 0.005f;
     float m_zoomSensitivity = 0.002f;
+
+    bool  m_splitDraggingEnabled = false;
+    bool  m_draggingSplit = false;
+    float m_splitRatio = 0.5f;
 
     uint32_t m_frameCount = 0;
     uint32_t m_width = 800;

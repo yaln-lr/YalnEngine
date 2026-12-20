@@ -15,6 +15,11 @@ class YalnPcnMesh;
 class QLabel;
 class QtViewer;
 class QActionGroup;
+class QTreeWidget;
+class QTreeWidgetItem;
+class QComboBox;
+class QPushButton;
+class YalnSplitHandle;
 
 // ============================================================================
 //  YalnMainWin —— Viewer 的主窗口
@@ -37,20 +42,39 @@ private slots:
     void onLoadVillage();
     void onDemoVertexPcn();
     void onRenderModeTriggered(QAction* action);
+    void onToggleSplit(bool enabled);
+    void onSplitMoved(float ratio);
+    void onSplitModeChanged();
     void onAbout();
     void onQuit();
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
     void buildUi();
+    void buildSplitPanel(QWidget* parent);
     void connectSignals();
+    void applySplitConfig();   // 把当前分屏状态注入帧管线
+    void layoutSplitHandle();  // 手柄随容器尺寸/比例重新定位
     void applyRenderExtensionDemo();   // 兼容旧的 --demo-render-extension 演示
     void ensureVillageMaterials();     // 首次加载时创建村庄纹理/材质（幂等）
     void showStatus(const QString& text);
 
 private:
     QtViewer*  m_viewer = nullptr;
+    QWidget*   m_viewerContainer = nullptr;
     QLabel*    m_statusLabel = nullptr;
     QActionGroup* m_modeGroup = nullptr;
+
+    // ---- 分屏对比 ----
+    QPushButton*     m_splitToggle = nullptr;
+    QTreeWidget*     m_splitTree = nullptr;
+    QComboBox*       m_leftModeCombo = nullptr;
+    QComboBox*       m_rightModeCombo = nullptr;
+    YalnSplitHandle* m_splitHandle = nullptr;
+    bool             m_splitEnabled = false;
+    float            m_splitRatio = 0.5f;
 
     std::unique_ptr<YalnRenderModeController> m_modeController;
 

@@ -1,4 +1,5 @@
 #include "../include/yalnforwardpass.h"
+#include "../include/yalnframe.h"
 #include "../include/yalninterfaces.h"
 #include "../include/yalnmateriallibrary.h"
 #include "../include/yalnpipelinelibrary.h"
@@ -108,11 +109,24 @@ void recordMaterialPass(const YalnFrameContext& context,
         resolved.push_back(entry);
     };
 
+    // 材质覆盖：分屏时同一份 drawItems 渲染两遍，每遍用不同模式材质。
+    // 覆盖只在录制时替换解析结果，不修改场景树 / 绘制项本身。
+    const YalnMaterialOverride* override = context.materialOverride;
+    const bool usePrimaryOverride = override != nullptr && override->primary.valid();
+    const bool useOverlayOverride = override != nullptr && override->overlayCount > 0;
+
     for (const YalnDrawItem& item : *context.drawItems)
     {
         if (source == MaterialSource::Primary)
         {
-            resolve(item, item.material);
+            resolve(item, usePrimaryOverride ? override->primary : item.material);
+        }
+        else if (useOverlayOverride)
+        {
+            for (std::uint8_t i = 0; i < override->overlayCount; ++i)
+            {
+                resolve(item, override->overlays[i]);
+            }
         }
         else
         {

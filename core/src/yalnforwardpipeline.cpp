@@ -3,6 +3,7 @@
 #include "../include/yalnforwardpass.h"
 #include "../include/yalninterfaces.h"
 
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <utility>
@@ -102,14 +103,45 @@ void YalnForwardFramePipeline::record(const YalnFrameContext& context)
                                 static_cast<float>(extent.height),
                                 0.0f, 1.0f);
     context.commandBuffer.setViewport(0, viewport);
-    context.commandBuffer.setScissor(0, vk::Rect2D({ 0, 0 }, extent));
 
-    for (const auto& pass : m_passes)
+    const auto recordPasses = [&](const YalnMaterialOverride* override)
     {
-        if (pass != nullptr)
+        // 构造局部上下文副本：drawItems / pipelines 等指针共享，只替换材质覆盖
+        YalnFrameContext passContext = context;
+        passContext.materialOverride = override;
+        for (const auto& pass : m_passes)
         {
-            pass->record(context);
+            if (pass != nullptr)
+            {
+                pass->record(passContext);
+            }
         }
+    };
+
+    if (m_split.has_value() && m_split->enabled && extent.width > 1)
+    {
+        // 两遍共享同一个 viewport；只用 scissor 限制写入范围。
+        // 左遍绘制时右半深度保持 clear 值，右遍绘制不会读到左遍的深度。
+        const float clampedX = std::clamp(m_split->splitX, 0.0f, 1.0f);
+        const uint32_t splitPixel = std::max<uint32_t>(
+            1, std::min<uint32_t>(extent.width - 1,
+                                  static_cast<uint32_t>(clampedX * extent.width)));
+
+        // 左半 [0, splitPixel)
+        const vk::Rect2D leftScissor({ 0, 0 }, { splitPixel, extent.height });
+        context.commandBuffer.setScissor(0, leftScissor);
+        recordPasses(&m_split->left);
+
+        // 右半 [splitPixel, width)
+        const vk::Rect2D rightScissor({ static_cast<int32_t>(splitPixel), 0 },
+                                      { extent.width - splitPixel, extent.height });
+        context.commandBuffer.setScissor(0, rightScissor);
+        recordPasses(&m_split->right);
+    }
+    else
+    {
+        context.commandBuffer.setScissor(0, vk::Rect2D({ 0, 0 }, extent));
+        recordPasses(nullptr);
     }
 
     context.commandBuffer.endRenderPass();

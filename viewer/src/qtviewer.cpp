@@ -4,6 +4,8 @@
 #include <windows.h>
 #endif
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -289,10 +291,35 @@ void QtViewer::handleKeyInput(int key, bool pressed)
     camera()->setPosition(pos);
 }
 
+void QtViewer::setSplitDragging(bool enabled, float ratio)
+{
+    m_splitDraggingEnabled = enabled;
+    m_splitRatio = std::max(0.02f, std::min(0.98f, ratio));
+    if (!enabled)
+    {
+        m_draggingSplit = false;
+    }
+}
+
 void QtViewer::mousePressEvent(QMouseEvent* event)
 {
     // 嵌入式 QWindow 需要主动获取焦点，键盘事件才会继续进入本类。
     requestActivate();
+
+    // 分屏竖线优先：在竖线附近按下左键视为拖线，不触发相机旋转
+    if (m_splitDraggingEnabled && event->button() == Qt::LeftButton &&
+        width() > 0)
+    {
+        const float x = static_cast<float>(event->position().x());
+        const float lineX = m_splitRatio * static_cast<float>(width());
+        if (std::abs(x - lineX) <= 20.0f)
+        {
+            m_draggingSplit = true;
+            m_isMousePressed = false;
+            event->accept();
+            return;
+        }
+    }
 
     m_isMousePressed = true;
     m_mouseButton = event->button();
@@ -303,7 +330,12 @@ void QtViewer::mousePressEvent(QMouseEvent* event)
 
 void QtViewer::mouseReleaseEvent(QMouseEvent* event)
 {
-    (void)event;
+    if (m_draggingSplit)
+    {
+        m_draggingSplit = false;
+        event->accept();
+        return;
+    }
     m_isMousePressed = false;
     m_mouseButton = -1;
     event->accept();
@@ -311,6 +343,23 @@ void QtViewer::mouseReleaseEvent(QMouseEvent* event)
 
 void QtViewer::mouseMoveEvent(QMouseEvent* event)
 {
+    if (m_draggingSplit)
+    {
+        if (width() > 0)
+        {
+            const float r = std::max(0.02f,
+                std::min(0.98f, static_cast<float>(event->position().x()) /
+                                static_cast<float>(width())));
+            if (std::abs(r - m_splitRatio) > 1e-4f)
+            {
+                m_splitRatio = r;
+                emit splitRatioChanged(r);
+            }
+        }
+        event->accept();
+        return;
+    }
+
     if (!m_isMousePressed || !camera()) return;
 
     float currentX = static_cast<float>(event->position().x());

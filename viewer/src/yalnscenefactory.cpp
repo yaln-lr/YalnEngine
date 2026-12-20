@@ -93,8 +93,13 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
     const YalnMeshHandle bladeMesh = addMesh<YalnCube>(meshes, 2.2f, 0.2f, 0.3f, glm::vec3(0.93f, 0.92f, 0.90f));
     const YalnMeshHandle bladeMesh2 = addMesh<YalnCube>(meshes, 0.3f, 0.2f, 2.2f, glm::vec3(0.72f, 0.38f, 0.32f));
     const YalnMeshHandle markerMesh = addMesh<YalnCube>(meshes, 0.06f, 1.2f, 0.8f, glm::vec3(0.93f, 0.92f, 0.90f));
+    // 十字路由三块矩形拼接，互不重叠：
+    // 南北向整条贯通；东西向在路口处断开，两段端面与南北路边缘精确贴合。
+    // 旧版两条路在路口完全共面（同为 z=0.025、厚 0.04），深度缓冲无法判定
+    // 谁在前，会随相机移动交替胜出 → z-fighting 闪烁。
     const YalnMeshHandle roadMeshNS = addMesh<YalnCube>(meshes, 1.6f, 32.0f, 0.04f, glm::vec3(0.45f, 0.45f, 0.47f));
-    const YalnMeshHandle roadMeshEW = addMesh<YalnCube>(meshes, 38.0f, 1.6f, 0.04f, glm::vec3(0.48f, 0.48f, 0.50f));
+    const YalnMeshHandle roadMeshEWWest = addMesh<YalnCube>(meshes, 16.2f, 1.6f, 0.04f, glm::vec3(0.48f, 0.48f, 0.50f));
+    const YalnMeshHandle roadMeshEWEast = addMesh<YalnCube>(meshes, 20.2f, 1.6f, 0.04f, glm::vec3(0.48f, 0.48f, 0.50f));
     const YalnMeshHandle trunkMesh = addMesh<YalnCube>(meshes, 0.18f, 0.18f, 0.8f, glm::vec3(0.42f, 0.33f, 0.24f));
     const YalnMeshHandle canopyMeshA = addMesh<YalnSphere>(meshes, 0.52f, 20, glm::vec3(0.34f, 0.47f, 0.28f));
     const YalnMeshHandle canopyMeshB = addMesh<YalnSphere>(meshes, 0.38f, 16, glm::vec3(0.40f, 0.53f, 0.32f));
@@ -157,9 +162,13 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
     // ---- 地面 ----
     root->addChild(makeLeaf("ground", groundMesh, Eigen::Vector3f(0.0f, 0.0f, -0.1f), M.groundMat));
 
-    // ---- 十字路 ----
+    // ---- 十字路（三块拼接，路口无共面重叠）----
+    // NS:  x∈[-2.8,-1.2], y∈[-19.5,12.5]
+    // West: x∈[-19.0,-2.8], East: x∈[-1.2,19.0], y∈[0.2,1.8]
+    // 东西两段的端面正好贴合 NS 路两侧，不产生重叠面。
     root->addChild(makeLeaf("road.ns", roadMeshNS, Eigen::Vector3f(-2.0f, -3.5f, 0.025f), M.roadMat));
-    root->addChild(makeLeaf("road.ew", roadMeshEW, Eigen::Vector3f(0.0f, 1.0f, 0.025f), M.roadMat));
+    root->addChild(makeLeaf("road.ew.west", roadMeshEWWest, Eigen::Vector3f(-10.9f, 1.0f, 0.025f), M.roadMat));
+    root->addChild(makeLeaf("road.ew.east", roadMeshEWEast, Eigen::Vector3f(8.9f, 1.0f, 0.025f), M.roadMat));
 
     // ---- 河流 + 湖 + 桥 ----
     {

@@ -5,22 +5,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "global_type.h"
 
 // ============================================================================
-//  灯光系统 —— 场景级光源（不挂在场景树上）
+//  灯光系统 —— 光源可挂在场景树节点下（YalnLightNode / YalnSunLightNode）
 //
 //  类型：Ambient（环境）/ Directional（平行）/ Point（点光）/ Spot（聚光）
 //
-//  数据路径：YalnLight（CPU）→ IYalnScene::lights() → 渲染器每帧打包进
-//  YalnFrameUniform（std140）→ UBO → 片段着色器 Blinn-Phong 循环。
+//  数据路径：
+//    YalnLight（局部参数）→ 场景树节点世界矩阵变换 → YalnLightFrameData
+//    → IYalnScene::lights() → 渲染器每帧打包进 YalnFrameUniform（std140）
+//    → UBO → 片段着色器 Blinn-Phong 循环。
 //
 //  约定：
 //    - 动态光源（平行/点/聚光）数量上限 YALN_MAX_LIGHTS（渲染器头文件定义），
 //      超出部分被忽略并输出警告；环境光独立通道，最多生效 1 盏（后添加的覆盖）；
-//    - gpuData() 是纯函数：方向归一化、锥角余弦换算等全部在 CPU 侧整理好，
-//      着色器只做类型分支，不承担几何约定。
+//    - gpuData() 生成节点局部坐标下的 GPU 表示；gpuData(world) 再用节点
+//      世界矩阵把位置/方向变换到世界坐标（纯函数，不改写灯光本地字段，
+//      避免父节点变换每帧被重复累乘）；方向归一化、锥角余弦换算均在 CPU 侧完成。
 // ============================================================================
 
 // 每盏灯在 GPU 上的表示（std140，64 字节，数组步长 64）
@@ -36,6 +40,16 @@ struct YALN_CORE_EXPORT YalnGPULight {
 
 static_assert(sizeof(YalnGPULight) == 64,
               "YalnGPULight 必须保持 64 字节，与 shader 中的 Light 结构一致");
+
+// 一帧的灯光收集结果：场景树遍历后产出，供渲染器打包进 UBO。
+// 环境光走独立通道（hasAmbient=false 时渲染器用兜底底色），动态光按遍历顺序
+// 存入 dynamicLights，超出 YALN_MAX_LIGHTS 的部分由渲染器截断。
+struct YALN_CORE_EXPORT YalnLightFrameData
+{
+    glm::vec4                 ambient{ 0.0f };
+    bool                      hasAmbient = false;
+    std::vector<YalnGPULight> dynamicLights;
+};
 
 // 光源类型编号（与 shader.frag 中分支一致）
 enum class YalnLightType {
@@ -60,8 +74,16 @@ public:
     void setIntensity(float intensity) { m_intensity = std::max(0.0f, intensity); }
     float intensity() const { return m_intensity; }
 
-    // 打包为 GPU 表示（渲染器每帧调用）
+    // 打包为 GPU 表示（节点局部坐标）
     virtual YalnGPULight gpuData() const = 0;
+
+    // 打包并应用节点世界矩阵（位置/方向变换到世界坐标）。
+    // 默认忽略 world（环境光无需变换）；动态光派生类覆写以应用父级变换。
+    virtual YalnGPULight gpuData(const glm::mat4& world) const
+    {
+        (void)world;
+        return gpuData();
+    }
 
 protected:
     YalnLightType m_type;
@@ -113,6 +135,16 @@ public:
         return gpu;
     }
 
+    // 平行光只有方向受世界旋转影响；方向仍需归一化兜底
+    YalnGPULight gpuData(const glm::mat4& world) const override
+    {
+        YalnGPULight gpu = gpuData();
+        const glm::vec3 dir = glm::mat3(world) * m_direction;
+        const float len = glm::length(dir);
+        gpu.direction = glm::vec4(len > 1e-6f ? dir / len : m_direction, 0.0f);
+        return gpu;
+    }
+
 private:
     glm::vec3 m_direction{0.0f, 0.0f, -1.0f};
 };
@@ -140,6 +172,14 @@ public:
         gpu.position = glm::vec4(m_position, m_intensity);
         gpu.color    = glm::vec4(m_color, 0.0f);
         gpu.params   = glm::vec4(m_range, 0.0f, 0.0f, static_cast<float>(YalnLightType::Point));
+        return gpu;
+    }
+
+    // 点光位置受节点世界变换（平移/旋转/缩放）影响
+    YalnGPULight gpuData(const glm::mat4& world) const override
+    {
+        YalnGPULight gpu = gpuData();
+        gpu.position = glm::vec4(glm::vec3(world * glm::vec4(m_position, 1.0f)), m_intensity);
         return gpu;
     }
 
@@ -193,6 +233,17 @@ public:
         gpu.color     = glm::vec4(m_color, 0.0f);
         gpu.params    = glm::vec4(m_range, m_innerCos, m_outerCos,
                                   static_cast<float>(YalnLightType::Spot));
+        return gpu;
+    }
+
+    // 聚光灯位置与照射方向都受节点世界变换影响
+    YalnGPULight gpuData(const glm::mat4& world) const override
+    {
+        YalnGPULight gpu = gpuData();
+        gpu.position = glm::vec4(glm::vec3(world * glm::vec4(m_position, 1.0f)), m_intensity);
+        const glm::vec3 dir = glm::mat3(world) * m_direction;
+        const float len = glm::length(dir);
+        gpu.direction = glm::vec4(len > 1e-6f ? dir / len : m_direction, 0.0f);
         return gpu;
     }
 

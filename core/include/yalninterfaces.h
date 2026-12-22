@@ -444,6 +444,7 @@ public:
 // ============================================================================
 class YalnNode;
 struct YalnDrawableInstance;
+struct YalnLightFrameData;
 
 class YALN_CORE_EXPORT IYalnScene
 {
@@ -465,8 +466,11 @@ public:
     // ---- 灯光 ----
     // 场景级光源（Ambient/Directional/Point/Spot），场景共享所有权；
     // 渲染器每帧打包进 YalnFrameUniform，动态光源上限 YALN_MAX_LIGHTS
+    // 兼容入口：把一盏光源包装成 YalnLightNode 挂到根节点下（等价于
+    // root()->addChild(make_shared<YalnLightNode>(light))）。
     virtual void addLight(std::shared_ptr<YalnLight> light) = 0;
-    virtual const std::vector<std::shared_ptr<YalnLight>>& lights() const = 0;
+    // 当前帧的灯光收集结果（update() 后有效，已应用场景树世界变换）
+    virtual const YalnLightFrameData& lights() const = 0;
 
     // 清空场景树与光源（GPU 驻留由调用方另行清理，见 YalnRenderWorld::clear）
     virtual void clear() = 0;
@@ -484,7 +488,7 @@ public:
 struct YALN_CORE_EXPORT YalnFrameInput
 {
     const std::vector<YalnDrawItem>*                   drawItems = nullptr;
-    const std::vector<std::shared_ptr<YalnLight>>*     lights    = nullptr;
+    const YalnLightFrameData*                          lights    = nullptr;
     YalnCamera*                                        camera    = nullptr;
 };
 

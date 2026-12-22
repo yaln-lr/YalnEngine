@@ -450,25 +450,24 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
     ubo.proj_view_mat = camera.getMatrix();
     ubo.camera_pos    = glm::vec4(camera.getPosition(), 0.0f);
 
-    // 环境光兜底：场景没加环境光时也给一点底色，避免全黑
-    ubo.ambient = glm::vec4(0.25f, 0.25f, 0.28f, 0.0f);
+    // 环境光兜底：场景树没有环境光节点时给一点底色，避免全黑
+    ubo.ambient = input.lights && input.lights->hasAmbient
+        ? input.lights->ambient
+        : glm::vec4(0.25f, 0.25f, 0.28f, 0.0f);
 
     uint32_t lightCount = 0;
-    for (const auto& light : *input.lights)
+    if (input.lights)
     {
-        if (light->type() == YalnLightType::Ambient)
+        for (const auto& gpu : input.lights->dynamicLights)
         {
-            // 环境光独立通道：多盏时后添加的生效
-            ubo.ambient = glm::vec4(light->color() * light->intensity(), 0.0f);
-            continue;
+            if (lightCount >= YALN_MAX_LIGHTS)
+            {
+                YalnLog::error() << "YalnRenderer: 动态光源超过上限 " << YALN_MAX_LIGHTS
+                          << "，多余的已被忽略" << std::endl;
+                break;
+            }
+            ubo.lights[lightCount++] = gpu;
         }
-        if (lightCount >= YALN_MAX_LIGHTS)
-        {
-            YalnLog::error() << "YalnRenderer: 动态光源超过上限 " << YALN_MAX_LIGHTS
-                      << "，多余的已被忽略" << std::endl;
-            break;
-        }
-        ubo.lights[lightCount++] = light->gpuData();
     }
     ubo.counts = glm::ivec4(static_cast<int>(lightCount), 0, 0, 0);
 

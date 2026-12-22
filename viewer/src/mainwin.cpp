@@ -11,9 +11,14 @@
 
 #include <QAction>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFormLayout>
+#include <QInputDialog>
 #include <QActionGroup>
 #include <QApplication>
 #include <QSignalBlocker>
@@ -41,6 +46,7 @@
 #include "yalnrendertypes.h"
 #include "yalnshaderprogram.h"
 
+#include <functional>
 #include <iostream>
 #include <string>
 
@@ -152,6 +158,8 @@ void YalnMainWin::buildUi()
     loadModelAction->setShortcut(QKeySequence("Ctrl+M"));
     loadModelAction->setObjectName("loadModelAction");
     sceneMenu->addSeparator();
+    QAction* sunPeriodAction = sceneMenu->addAction(QString::fromUtf8("太阳旋转设置..."));
+    sunPeriodAction->setObjectName("sunPeriodAction");
     QAction* demoAction = sceneMenu->addAction(QString::fromUtf8("应用材质/管线示例"));
     demoAction->setObjectName("demoAction");
 
@@ -233,12 +241,14 @@ void YalnMainWin::connectSignals()
     QAction* loadAction = findChild<QAction*>("loadSceneAction");
     QAction* loadModelAction = findChild<QAction*>("loadModelAction");
     QAction* demoAction = findChild<QAction*>("demoAction");
+    QAction* sunPeriodAction = findChild<QAction*>("sunPeriodAction");
     QAction* aboutAction = findChild<QAction*>("aboutAction");
 
     connect(resetAction, &QAction::triggered, m_viewer, &QtViewer::resetTransform);
 
     connect(loadAction, &QAction::triggered, this, &YalnMainWin::onLoadVillage);
     connect(loadModelAction, &QAction::triggered, this, &YalnMainWin::onLoadModel);
+    connect(sunPeriodAction, &QAction::triggered, this, &YalnMainWin::onConfigureSun);
     connect(m_modeGroup, &QActionGroup::triggered,
             this, &YalnMainWin::onRenderModeTriggered);
 
@@ -309,6 +319,105 @@ void YalnMainWin::connectSignals()
 void YalnMainWin::onQuit()
 {
     close();
+}
+
+void YalnMainWin::onConfigureSun()
+{
+    if (!m_viewer->isInitialized())
+    {
+        showStatus("请先初始化渲染器");
+        return;
+    }
+
+    // 递归查找场景树中的太阳平行光节点
+    std::shared_ptr<YalnSunLightNode> sunNode;
+    std::function<void(const std::shared_ptr<YalnNode>&)> findSun =
+        [&](const std::shared_ptr<YalnNode>& node) {
+            if (!node || sunNode)
+            {
+                return;
+            }
+            if (auto sun = std::dynamic_pointer_cast<YalnSunLightNode>(node))
+            {
+                sunNode = std::move(sun);
+                return;
+            }
+            for (const auto& child : node->children())
+            {
+                findSun(child);
+            }
+        };
+    findSun(m_viewer->scene()->root());
+
+    if (!sunNode)
+    {
+        showStatus(QString::fromUtf8("当前场景没有太阳平行光节点（加载村庄场景可查看）"));
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QString::fromUtf8("太阳旋转设置"));
+    auto* form = new QFormLayout(&dlg);
+
+    auto* periodSpin = new QDoubleSpinBox(&dlg);
+    periodSpin->setRange(0.0, 3600.0);
+    periodSpin->setDecimals(1);
+    periodSpin->setSuffix(QString::fromUtf8(" 秒/圈"));
+    periodSpin->setValue(static_cast<double>(sunNode->period()));
+    form->addRow(QString::fromUtf8("旋转周期（0 = 暂停）"), periodSpin);
+
+    auto* dirCombo = new QComboBox(&dlg);
+    dirCombo->addItem(QString::fromUtf8("逆时针（CCW）"),
+                      static_cast<int>(YalnRotationDirection::CounterClockwise));
+    dirCombo->addItem(QString::fromUtf8("顺时针（CW）"),
+                      static_cast<int>(YalnRotationDirection::Clockwise));
+    dirCombo->setCurrentIndex(
+        sunNode->rotationDirection() == YalnRotationDirection::CounterClockwise ? 0 : 1);
+    form->addRow(QString::fromUtf8("绕轴方向"), dirCombo);
+
+    auto* axisRow = new QHBoxLayout();
+    auto* axSpin = new QDoubleSpinBox(&dlg);
+    auto* aySpin = new QDoubleSpinBox(&dlg);
+    auto* azSpin = new QDoubleSpinBox(&dlg);
+    for (auto* spin : { axSpin, aySpin, azSpin })
+    {
+        spin->setRange(-10.0, 10.0);
+        spin->setDecimals(2);
+    }
+    const Eigen::Vector3f axis = sunNode->rotationAxis();
+    axSpin->setValue(axis.x());
+    aySpin->setValue(axis.y());
+    azSpin->setValue(axis.z());
+    axisRow->addWidget(axSpin);
+    axisRow->addWidget(aySpin);
+    axisRow->addWidget(azSpin);
+    form->addRow(QString::fromUtf8("旋转轴向量 (X, Y, Z)"), axisRow);
+
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal, &dlg);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    if (dlg.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+
+    sunNode->setPeriod(static_cast<float>(periodSpin->value()));
+    sunNode->setRotationDirection(
+        static_cast<YalnRotationDirection>(dirCombo->currentData().toInt()));
+    sunNode->setRotationAxis(Eigen::Vector3f(
+        static_cast<float>(axSpin->value()),
+        static_cast<float>(aySpin->value()),
+        static_cast<float>(azSpin->value())));
+
+    showStatus(QString::fromUtf8("太阳：%1 秒/圈，%2，轴 (%3, %4, %5)")
+        .arg(periodSpin->value(), 0, 'f', 1)
+        .arg(dirCombo->currentText())
+        .arg(axSpin->value(), 0, 'f', 2)
+        .arg(aySpin->value(), 0, 'f', 2)
+        .arg(azSpin->value(), 0, 'f', 2));
 }
 
 void YalnMainWin::onAbout()

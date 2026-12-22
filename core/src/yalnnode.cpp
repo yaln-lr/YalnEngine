@@ -156,6 +156,14 @@ void YalnNode::collectInstances(std::vector<YalnDrawableInstance>& out) const
     }
 }
 
+void YalnNode::collectLights(YalnLightFrameData& out) const
+{
+    for (const auto& child : m_children)
+    {
+        child->collectLights(out);
+    }
+}
+
 // ==================== YalnSpinNode ====================
 
 void YalnSpinNode::updateWorld(const glm::mat4& parentWorld,
@@ -243,6 +251,15 @@ void YalnSwitchNode::collectInstances(std::vector<YalnDrawableInstance>& out) co
     }
 }
 
+void YalnSwitchNode::collectLights(YalnLightFrameData& out) const
+{
+    // 只收集激活分支的灯光，避免隐藏分支占用 8 盏名额或覆盖环境光
+    if (m_activeIndex >= 0 && static_cast<size_t>(m_activeIndex) < m_children.size())
+    {
+        m_children[static_cast<size_t>(m_activeIndex)]->collectLights(out);
+    }
+}
+
 // ==================== YalnBillboardNode ====================
 
 void YalnBillboardNode::updateWorld(const glm::mat4& parentWorld, const glm::vec3& cameraPosition)
@@ -272,5 +289,38 @@ void YalnBillboardNode::updateWorld(const glm::mat4& parentWorld, const glm::vec
     for (const auto& child : m_children)
     {
         child->updateWorld(m_worldMatrix, cameraPosition);
+    }
+}
+
+// ==================== YalnLightNode ====================
+
+void YalnLightNode::collectLights(YalnLightFrameData& out) const
+{
+    if (!m_light)
+    {
+        return;
+    }
+    const YalnGPULight gpu = m_light->gpuData(m_worldMatrix);
+    if (m_light->type() == YalnLightType::Ambient)
+    {
+        // 环境光走独立通道，后添加的覆盖前者（与旧语义一致）
+        out.ambient = glm::vec4(m_light->color() * m_light->intensity(), 0.0f);
+        out.hasAmbient = true;
+    }
+    else
+    {
+        out.dynamicLights.push_back(gpu);
+    }
+}
+
+// ==================== YalnSunLightNode ====================
+
+void YalnSunLightNode::collectLights(YalnLightFrameData& out) const
+{
+    if (m_sun)
+    {
+        // 复用 YalnSpinNode::updateWorld 已算好的 m_worldMatrix（含自旋旋转
+        // 及所有父级变换），把太阳基准方向变换到世界坐标
+        out.dynamicLights.push_back(m_sun->gpuData(m_worldMatrix));
     }
 }

@@ -2,7 +2,9 @@
 #define YALN_NODE_H
 
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <optional>
@@ -11,6 +13,7 @@
 
 #include "global_type.h"
 #include "yalndrawable.h"
+#include "yalnlight.h"
 #include "yalnmath.h"
 
 // ============================================================================
@@ -40,7 +43,8 @@ public:
     enum class Type {
         Normal, Group, Leaf,
         Translate, Rotate, Scale, Spin,      // 变换节点族
-        Switch, Billboard                     // 行为节点
+        Switch, Billboard,                    // 行为节点
+        Light, SunLight                       // 灯光节点（可挂任意节点下）
     };
 
     explicit YalnNode(std::string name = "Node");
@@ -214,6 +218,7 @@ public:
     // cameraPosition：供公告板等行为节点使用（普通节点忽略）
     virtual void updateWorld(const glm::mat4& parentWorld, const glm::vec3& cameraPosition);
     virtual void collectInstances(std::vector<YalnDrawableInstance>& out) const;  // 收集可见绘制实例
+    virtual void collectLights(YalnLightFrameData& out) const;                    // 收集子树光源（已应用世界变换）
 
 protected:
     // 类型约束的开关（组/叶子通过覆写收紧）
@@ -385,6 +390,7 @@ public:
 
     void updateWorld(const glm::mat4& parentWorld, const glm::vec3& cameraPosition) override;
     void collectInstances(std::vector<YalnDrawableInstance>& out) const override;
+    void collectLights(YalnLightFrameData& out) const override;
 
 private:
     int m_activeIndex = 0;   // 默认激活第一个子节点；无子节点时等于关闭
@@ -413,6 +419,128 @@ public:
 private:
     bool  m_enabled = true;
     float m_facingAngle = 0.0f;   // 缓存上次朝向（相机与节点重合时保持）
+};
+
+// ============================================================================
+//  YalnLightNode —— 灯光节点：把一盏 YalnLight 挂到场景树任意节点下
+//
+//  灯光的局部参数（位置/方向）经本节点及所有父节点的世界矩阵变换后送入 GPU：
+//    把点光挂到移动的父节点下，它会自动随父节点移动；
+//    把平行光挂到旋转节点下，它的照射方向会随之旋转。
+//  本节点是纯光源叶子（不接受子节点/绘制项），但自身可作为任意节点的子节点。
+// ============================================================================
+class YALN_CORE_EXPORT YalnLightNode : public YalnNode
+{
+public:
+    explicit YalnLightNode(std::shared_ptr<YalnLight> light, std::string name = "Light")
+        : YalnNode(std::move(name))
+        , m_light(std::move(light)) {}
+
+    Type nodeType() const override { return Type::Light; }
+
+    const std::shared_ptr<YalnLight>& light() const { return m_light; }
+    void setLight(std::shared_ptr<YalnLight> light) { m_light = std::move(light); }
+
+    void collectLights(YalnLightFrameData& out) const override;
+
+protected:
+    bool acceptsChildren()  const override { return false; }
+    bool acceptsDrawables() const override { return false; }
+
+private:
+    std::shared_ptr<YalnLight> m_light;
+};
+
+// 绕轴自旋方向（右手坐标系约定）
+//   从旋转轴「正方向端朝原点看」（视线沿 -axis）：
+//     CounterClockwise = 逆时针 = 右手定则正角速度（speed > 0）
+//     Clockwise        = 顺时针 = 负角速度（speed < 0）
+enum class YalnRotationDirection {
+    CounterClockwise,
+    Clockwise,
+};
+
+// ============================================================================
+//  YalnSunLightNode —— 太阳平行光节点：可设置"多久旋转一整圈"、旋转轴与方向
+//
+//  继承 YalnSpinNode 的时钟驱动四元数自旋，内部持有一盏 YalnDirectionalLight：
+//    默认绕 Y 轴（南北水平轴）逆时针旋转，光线传播方向在 XZ 平面扫过，
+//    模拟太阳从东到西的东升西落；旋转轴、周期、方向均可配置。
+//
+//  周期接口：setPeriod(seconds) = 转一整圈所需秒数（|speed| = 2π / period）；
+//  轴向量：setRotationAxis(axis)（转发基类 setAxis，自动归一化，零轴兜底 UnitY）；
+//  方向：setRotationDirection(CounterClockwise / Clockwise)（只改角速度符号，
+//        不重置当前姿态，切换时不跳变）。
+//  三者正交：改任一不影响其余，统一由 applySpeed() 重算 speed。
+//  本身是场景树节点，可挂到任意父节点下，父级变换会叠加到太阳光方向上。
+// ============================================================================
+class YALN_CORE_EXPORT YalnSunLightNode : public YalnSpinNode
+{
+public:
+    explicit YalnSunLightNode(std::string name = "Sun")
+        : YalnSpinNode(std::move(name))
+        , m_sun(std::make_shared<YalnDirectionalLight>())
+    {
+        // 默认基准传播方向：斜向下（太阳位于东上方），绕 Y 轴自转扫过天空
+        setRotationAxis(Eigen::Vector3f::UnitY());
+        m_sun->setDirection(glm::normalize(glm::vec3(0.6f, 0.0f, -0.8f)));
+        setPeriod(60.0f);   // 默认 60 秒转一整圈
+    }
+
+    Type nodeType() const override { return Type::SunLight; }
+
+    // 多久旋转一整圈（秒）；<=0 时视作暂停（speed=0）
+    void setPeriod(float seconds)
+    {
+        m_period = std::max(0.0f, seconds);
+        applySpeed();
+    }
+    float period() const { return m_period; }
+
+    // 旋转轴向量（自动归一化；零向量兜底为 UnitY），语义别名转发基类 setAxis
+    void setRotationAxis(const Eigen::Vector3f& axis)
+    {
+        if (axis.norm() > 1e-6f)
+        {
+            setAxis(axis);
+        }
+        else
+        {
+            setAxis(Eigen::Vector3f::UnitY());
+        }
+    }
+    const Eigen::Vector3f& rotationAxis() const { return axis(); }
+
+    // 绕轴顺/逆时针（见 YalnRotationDirection 约定）；仅反转角速度符号，不跳变
+    void setRotationDirection(YalnRotationDirection direction)
+    {
+        m_direction = direction;
+        applySpeed();
+    }
+    YalnRotationDirection rotationDirection() const { return m_direction; }
+
+    const std::shared_ptr<YalnDirectionalLight>& sun() const { return m_sun; }
+    void setSunColor(const glm::vec3& color)  { m_sun->setColor(color); }
+    void setSunIntensity(float intensity)     { m_sun->setIntensity(intensity); }
+    void setDirection(const glm::vec3& dir)   { m_sun->setDirection(dir); }
+
+    void collectLights(YalnLightFrameData& out) const override;
+
+protected:
+    bool acceptsChildren()  const override { return false; }
+    bool acceptsDrawables() const override { return false; }
+
+private:
+    // 由周期与方向共同决定角速度大小与符号
+    void applySpeed()
+    {
+        const float mag = m_period > 1e-6f ? 2.0f * glm::pi<float>() / m_period : 0.0f;
+        setSpeed(m_direction == YalnRotationDirection::CounterClockwise ? mag : -mag);
+    }
+
+    std::shared_ptr<YalnDirectionalLight> m_sun;
+    float m_period = 60.0f;
+    YalnRotationDirection m_direction = YalnRotationDirection::CounterClockwise;
 };
 
 #endif // YALN_NODE_H

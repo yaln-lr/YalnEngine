@@ -46,6 +46,7 @@ private slots:
     void onToggleSplit(bool enabled);
     void onSplitMoved(float ratio);
     void onSplitModeChanged();
+    void onConfigureSun();
     void onAbout();
     void onQuit();
 

@@ -40,9 +40,9 @@ public:
 
     void clear() override;
 
-    // ---- 灯光（场景共享所有权；clear() 一并清空）----
-    void addLight(std::shared_ptr<YalnLight> light) override { m_lights.push_back(std::move(light)); }
-    const std::vector<std::shared_ptr<YalnLight>>& lights() const override { return m_lights; }
+    // ---- 灯光（挂到场景树，随节点变换；兼容入口）----
+    void addLight(std::shared_ptr<YalnLight> light) override;
+    const YalnLightFrameData& lights() const override { return m_lightFrameData; }
 
     bool isEmpty() const override { return m_root->countDrawables() == 0; }
 
@@ -50,8 +50,8 @@ private:
     std::shared_ptr<YalnNode> m_root;   // 根节点（默认组节点，永远非空）
 
     std::vector<YalnDrawableInstance> m_instances;   // update() 后有效
-
-    std::vector<std::shared_ptr<YalnLight>> m_lights;   // 场景级光源
+    YalnLightFrameData                m_lightFrameData;   // update() 后有效
+    std::uint32_t                     m_lightNodeSeq = 0; // addLight 生成唯一节点名
 };
 
 #endif // YALN_SCENE_H

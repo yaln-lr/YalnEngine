@@ -400,17 +400,24 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
         root->addChild(std::move(rock));
     }
 
-    // ---- 灯光 ----
+    // ---- 灯光：全部挂到场景树节点下，随父节点世界变换 ----
     {
+        // 环境光：挂根节点（兼容入口 addLight 等价于挂 YalnLightNode 到 root）
         YalnAmbientLight* ambient = addLight<YalnAmbientLight>(asset);
         ambient->setColor(glm::vec3(0.58f, 0.65f, 0.78f));
         ambient->setIntensity(0.55f);
 
-        YalnDirectionalLight* sun = addLight<YalnDirectionalLight>(asset);
-        sun->setDirection(glm::normalize(glm::vec3(-0.45f, -0.35f, -0.9f)));
-        sun->setColor(glm::vec3(1.00f, 0.96f, 0.88f));
-        sun->setIntensity(0.9f);
+        // 太阳平行光：YalnSunLightNode 自带周期旋转，默认 60 秒/圈，绕 Y 轴
+        // 模拟太阳从东到西东升西落；可 setPeriod(seconds) 调整一圈时长。
+        auto sun = std::make_shared<YalnSunLightNode>("sun.orbit");
+        sun->setPeriod(60.0f);
+        sun->setSunColor(glm::vec3(1.00f, 0.96f, 0.88f));
+        sun->setSunIntensity(0.9f);
+        root->addChild(std::move(sun));
 
+        // 路灯点光源：作为 "lamps.light" 组节点的子节点，移动该组会带动两盏灯；
+        // 这体现了"灯光可以是某个 node 的子节点"——灯光随父级变换自动移动。
+        auto lampLights = std::make_shared<YalnGroupNode>("lamps.light");
         const glm::vec3 lampSpots[] = {
             glm::vec3(0.0f, 2.4f, 1.62f),
             glm::vec3(7.0f, 2.4f, 1.62f),
@@ -420,20 +427,27 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
             root->addChild(makeLeaf("lamp." + std::to_string(i + 1), lampBulbMesh,
                                     Eigen::Vector3f(lampSpots[i].x, lampSpots[i].y, lampSpots[i].z)));
 
-            YalnPointLight* lamp = addLight<YalnPointLight>(asset);
-            lamp->setPosition(lampSpots[i]);
+            auto lamp = std::make_shared<YalnPointLight>();
             lamp->setColor(glm::vec3(1.0f, 0.85f, 0.55f));
             lamp->setIntensity(1.3f);
             lamp->setRange(8.0f);
+            auto lampNode = std::make_shared<YalnLightNode>(
+                std::move(lamp), "lamp.light." + std::to_string(i + 1));
+            lampNode->setPosition(Eigen::Vector3f(lampSpots[i].x, lampSpots[i].y, lampSpots[i].z));
+            lampLights->addChild(std::move(lampNode));
         }
+        root->addChild(std::move(lampLights));
 
-        YalnSpotLight* searchLight = addLight<YalnSpotLight>(asset);
-        searchLight->setPosition(glm::vec3(-5.5f, 9.5f, 2.6f));
+        // 探照灯：挂到位移节点下，位置由节点变换驱动，照射方向由灯光自身给出
+        auto searchLight = std::make_shared<YalnSpotLight>();
         searchLight->setDirection(glm::normalize(glm::vec3(0.15f, 0.25f, -1.0f)));
         searchLight->setColor(glm::vec3(1.0f, 0.95f, 0.85f));
         searchLight->setIntensity(1.6f);
         searchLight->setRange(14.0f);
         searchLight->setAngles(18.0f, 30.0f);
+        auto searchNode = std::make_shared<YalnLightNode>(std::move(searchLight), "searchLight");
+        searchNode->setPosition(Eigen::Vector3f(-5.5f, 9.5f, 2.6f));
+        root->addChild(std::move(searchNode));
     }
 
     std::cout << "Scene factory: nodes=" << root->countNodes()

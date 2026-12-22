@@ -36,7 +36,7 @@ layout(push_constant) uniform PushConstants {
 // 贴图采样器数组（binding 1）：槽位由推常量 params.x 索引（推常量对 GPU 动态均匀，合规）。
 // N 必须与 core/include/yalntexture.h 的 YALN_MAX_TEXTURE_SLOTS 一致；
 // 空槽由渲染器写入槽 0 的白色兜底纹理，保证所有槽位始终有效。
-layout(binding = 1) uniform sampler2D u_albedo[16];
+layout(binding = 1) uniform sampler2D u_albedo[64];
 
 // ============================================================================
 //  Blinn-Phong 光照 + 纹理材质

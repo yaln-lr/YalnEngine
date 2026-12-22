@@ -24,7 +24,7 @@
 // 默认管线的贴图槽位数。
 // 约束：必须与 shader/shaders/shader.frag 中 `u_albedo[N]` 的 N 一致，
 //       且 ≤ 设备 maxPerStageDescriptorSamplers（初始化时校验并告警）。
-inline constexpr std::uint32_t YALN_MAX_TEXTURE_SLOTS = 16u;
+inline constexpr std::uint32_t YALN_MAX_TEXTURE_SLOTS = 64u;
 
 // ============================================================================
 //  YalnTextureDesc —— 纹理创建参数（像素为 4 字节/像素的 RGBA，行主序）

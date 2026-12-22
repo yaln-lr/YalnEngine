@@ -12,7 +12,8 @@ YalnEngine/
 │   │   ├── yalnview.h          # 视图门面（编排各子系统 + 帧循环）
 │   │   ├── yalninterfaces.h    # 子系统接口（IYalnScene / YalnFrameInput 等）
 │   │   ├── yalnscene.h         # 场景图（纯 CPU：节点树 + 实例收集 + 场景级灯光）
-│   │   ├── yalnrenderworld.h   # 渲染世界（网格 GPU 驻留 + 每帧绘制项生成）
+│   │   ├── yalnrenderworld.h   # 渲染世界（网格 GPU 驻留 + 每帧绘制项生成 + 视锥剔除）
+│   │   ├── yalnfrustum.h       # 视锥体（viewProj 提取 6 平面 + AABB 相交测试）
 │   │   ├── yalnrenderer.h      # 稳定帧驱动器（GPU 帧资源，消费 YalnFrameInput）
 │   │   ├── yalnrenderresources.h # 应用级资源聚合（PSO/材质/纹理/网格注册表）
 │   │   ├── yalnframe.h         # 帧策略接口（IYalnFramePipeline / IYalnFramePass）
@@ -21,7 +22,7 @@ YalnEngine/
 │   │   ├── yalnpipelinelibrary.h # PSO 注册表（YalnPipelineHandle）
 │   │   ├── yalnmateriallibrary.h # 材质注册表（YalnMaterialHandle）
 │   │   ├── yalnmeshlibrary.h   # 网格注册表（YalnMeshHandle，网格所有权在库）
-│   │   ├── yalntexture.h       # GPU 纹理 + 纹理注册表（16 槽位 + 白色兜底）
+│   │   ├── yalntexture.h       # GPU 纹理 + 纹理注册表（64 槽位 + 白色兜底）
 │   │   ├── yalnconfigvalidator.h # 跨系统组合合理性校验（9 类问题一次性报告）
 │   │   ├── yalnlog.h           # 统一日志出口（error/info，可重定向 sink）
 │   │   ├── yalnrendertypes.h   # 句柄 / Pass 掩码 / 材质推常量
@@ -40,6 +41,9 @@ YalnEngine/
 │   ├── include/yalnvillagetextures.h # 村庄程序化贴图（10 张 256×256 albedo）
 │   ├── include/yalnmodematerial.h # 模式专用材质（白膜/线框 PSO + 材质包装）
 │   ├── include/yalnrendermodecontroller.h # 渲染模式控制器（白膜/线框/叠加）
+│   ├── include/yalsplithandle.h # 分屏比例拖动手柄（视觉提示，鼠标事件透传）
+│   ├── include/yalnmodelloader.h # 模型加载子系统（IYalnModelLoader + YalnModelManager）
+│   ├── include/yalnobjloader.h  # Wavefront OBJ 加载器（vendored rapidobj）
 │   ├── include/yalnpcnmesh.h # YalnPcnMesh（PCN 自定义顶点格式验证网格）
 │   └── src/main.cpp            # 入口：装配 QApplication + YalnMainWin
 ├── shader/shaders/             # 共享着色器源码（GLSL，构建时编译到 build/mingw/shaders）
@@ -51,10 +55,13 @@ YalnEngine/
 ├── docs/                       # 设计文档
 │   ├── 渲染管线接口使用说明.md   # 帧策略/Pass/材质/管线扩展点
 │   ├── 架构重构说明.md          # 场景/渲染世界/资源聚合分层与死代码清理
-│   ├── 纹理材质系统设计说明.md   # albedo 贴图、16 槽位、程序化贴图方案
+│   ├── 纹理材质系统设计说明.md   # albedo 贴图、64 槽位、程序化贴图方案
 │   ├── Viewer渲染模式与MainWindow重构.md # 渲染模式/场景工厂/主窗口重构
 │   ├── 灯光系统设计说明.md      # 灯光架构、法线方案、衰减模型、v2 方向
 │   ├── 通用顶点体系设计与实现.md # 语义化顶点布局、预设、自定义格式四步走
+│   ├── 模型加载系统架构设计.md   # 加载器抽象/OBJ 实现/场景接入与实测数据
+│   ├── 模型加载后期扩展开发指南.md # 新增格式四步走、大文件加载优化
+│   ├── 分屏对比渲染实现方案.md   # 分屏拖拽、双视图渲染模式对比设计
 │   └── 灯光使用说明.md          # 四类光源 API、调参指南、FAQ
 ├── thirdparty/                 # 第三方依赖（DLL、Eigen 头文件）
 ├── build/                      # 构建输出目录（已由 .gitignore 忽略）
@@ -99,7 +106,7 @@ cmake --build build/mingw
 $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 ```
 
-常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--mode=0..4`（切换渲染模式）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
+常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--load-model=<path>`（启动即加载 OBJ 模型，配 `--no-fit-camera` 可关闭自动取景）、`--mode=0..4`（切换渲染模式）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
 
 ### VS Code
 
@@ -114,6 +121,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | 操作 | 功能 |
 |------|------|
 | `场景(S)` → `加载村庄场景` | 构建并显示村庄示例场景（含灯光），快捷键 `Ctrl+L` |
+| `场景(S)` → `加载模型文件...(&M)` | 打开对话框导入 OBJ 模型（清空当前场景后重建，按包围盒自动取景），快捷键 `Ctrl+M` |
 | `场景(S)` → `应用材质/管线示例` | 需先加载场景：风车组换材质乘色（同管线、不同材质） |
 
 程序启动时为空场景，需先从菜单加载；重复加载会先 `clearScene()`（等待设备空闲、重置场景树并释放全部 GPU 驻留缓冲）再清空 `YalnMeshLibrary`、由场景工厂重新注册网格，随后 `rebuildScene()` 一次性重建（网格所有权在库，场景树只持句柄，无需「先清场景再销毁网格」的顺序约定）。
@@ -176,7 +184,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **可替换帧管线**: `IYalnFramePipeline` / `IYalnFramePass` 组织整帧与逻辑 Pass，默认 Forward；PSO 与材质分别经 `YalnPipelineLibrary` / `YalnMaterialLibrary` 注册，绘制项可按材质或按对象切换管线（详见 `docs/渲染管线接口使用说明.md`）
 - **场景树渲染**: 组/叶/变换（位移、旋转、缩放、自旋）/开关/公告板节点，`update()` 每帧重算世界矩阵并收集绘制实例，`YalnRenderWorld::buildFrame()` 据此生成绘制项
 - **网格所有权与去重**: 网格由 `YalnMeshLibrary` 持有，绘制项只保存「库引用 + `YalnMeshHandle`」，无悬空裸指针；同一网格被多处实例引用时只占一份显存（约 259 个绘制项仅 30 余份缓冲）
-- **纹理系统**: 默认前向管线支持 albedo 贴图（16 槽位，槽 0 为白色兜底），核心库 Qt-free、贴图为 RGBA8 内存描述，viewer 侧生成 10 张 256×256 程序化贴图（详见 `docs/纹理材质系统设计说明.md`）
+- **纹理系统**: 默认前向管线支持 albedo 贴图（64 槽位，槽 0 为白色兜底），核心库 Qt-free、贴图为 RGBA8 内存描述，viewer 侧生成 10 张 256×256 程序化贴图（详见 `docs/纹理材质系统设计说明.md`）
 - **Vulkan 渲染管线**: 完整的图形管线初始化（实例、设备、交换链、渲染通道、深度测试等）
 - **GLM 矩阵运算**: 模型、视图、投影矩阵变换
 - **四元数旋转**: 节点、绘制项与相机朝向统一使用 Eigen 四元数，增量旋转无万向死锁
@@ -189,8 +197,12 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **验证层**: Debug 模式下启用 Vulkan 验证层；校验层不可寻址（部署机无 SDK）时打印提示并降级为无校验运行，不阻断启动
 - **运行时自包含部署**: 构建后 exe 目录拷入核心 DLL、MinGW 运行时与 Qt 运行时（windeployqt），无需配置 PATH 即可运行
 - **着色器自动编译**: 构建时使用 glslc 自动编译 GLSL 着色器
-- **交互控制**: 键盘 + 鼠标实时控制相机，菜单控制场景加载与自动旋转
+- **交互控制**: 键盘 + 鼠标实时控制相机，菜单控制场景与模型加载
 - **渲染模式切换**: 正常 / 白膜 / 网格 / 白膜+网格 / 正常+网格 五种模式，切换只改 drawable 的主材质与叠加材质列表、不重建 GPU 资源；白膜走独立 shader，线框由常驻的叠加 Pass 绘制（详见 `docs/Viewer渲染模式与MainWindow重构.md`）
+- **模型加载**: 可扩展加载器架构（`IYalnModelLoader` 抽象基类 + `YalnModelManager` 注册表，新增格式只需实现虚函数并注册一次），内置 Wavefront OBJ（vendored rapidobj）；多材质拆分子网格、同张贴图只上传一次、按包围盒自动取景并同步 near/far（详见 `docs/模型加载系统架构设计.md`）
+- **视锥剔除**: `YalnRenderWorld::buildFrame()` 按相机视锥对实例包围盒做 AABB 测试并跳过不可见项（可运行时开关，`view.drawStats()` 输出可见/剔除/实例数，无包围盒的实例保守保留；详见 `core/include/yalnfrustum.h`）
+- **分屏对比渲染**: 同一场景左右两半分别用不同渲染模式绘制，视口内竖线可拖动调比例，右侧属性面板设置每侧模式（详见 `docs/分屏对比渲染实现方案.md`）
+- **共享所有权场景图**: 节点 / 绘制项 / 光源由 `shared_ptr` 持有、父节点弱回指（`weak_ptr`）避免引用环，绘制实例与渲染模式控制器不再保存悬空裸指针；`view.scene()` 返回 `shared_ptr<IYalnScene>`
 
 ## 核心 API
 
@@ -203,12 +215,12 @@ const YalnMeshHandle cube   = view.createMesh(std::make_unique<YalnCube>(1.0f, 1
 const YalnMeshHandle sphere = view.createMesh(std::make_unique<YalnSphere>(0.5f, 32));
 
 // 场景树：根节点下挂绘制项或变换子树（绘制项只保存「库引用 + 句柄」）
-IYalnScene& scene = view.scene();
-auto leaf = std::make_unique<YalnLeafNode>("cube");
-auto drawable = std::make_unique<YalnMeshDrawable>(*meshes, cube);
+auto scene = view.scene();                 // std::shared_ptr<IYalnScene>
+auto leaf = std::make_shared<YalnLeafNode>("cube");
+auto drawable = std::make_shared<YalnMeshDrawable>(*meshes, cube);
 drawable->setPosition(Eigen::Vector3f(0.0f, 0.0f, 0.5f));
 leaf->attachDrawable(std::move(drawable));
-scene.root()->addChild(std::move(leaf));
+scene->root()->addChild(std::move(leaf));
 
 // 修改场景树后重建 GPU 驻留（内部先 waitIdle 并重算世界矩阵；
 // 同一网格多处引用只建一份缓冲）；返回 true 表示已有可绘制内容
@@ -226,16 +238,16 @@ meshes->clear();
 ```cpp
 #include "yalnlight.h"
 
-auto ambient = std::make_unique<YalnAmbientLight>();
+auto ambient = std::make_shared<YalnAmbientLight>();
 ambient->setColor(glm::vec3(0.58f, 0.65f, 0.78f));   // 偏冷天光
 ambient->setIntensity(0.55f);
-scene.addLight(std::move(ambient));
+scene->addLight(std::move(ambient));
 
-auto lamp = std::make_unique<YalnPointLight>();
+auto lamp = std::make_shared<YalnPointLight>();
 lamp->setPosition(glm::vec3(0.0f, 2.4f, 1.62f));
 lamp->setRange(8.0f);
 lamp->setIntensity(1.3f);
-scene.addLight(std::move(lamp));   // 修改属性下一帧生效；动态光源上限 8 盏
+scene->addLight(std::move(lamp));   // 修改属性下一帧生效；动态光源上限 8 盏
 ```
 
 更多用法见 `docs/灯光使用说明.md`。
@@ -254,7 +266,7 @@ desc.defaultPipeline = wirePipeline;
 desc.baseColor       = glm::vec4(0.40f, 1.0f, 0.70f, 1.0f);
 YalnMaterialHandle wireMaterial = view.createMaterial(desc);
 
-if (YalnNode* node = scene.root()->find("mountain1")) {
+if (auto node = scene->root()->find("mountain1")) {
     node->setMaterialRecursive(wireMaterial);
 }
 ```

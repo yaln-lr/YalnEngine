@@ -69,15 +69,8 @@ public:
     void setSplitDragging(bool enabled, float ratio = 0.5f);
     float splitRatio() const { return m_splitRatio; }
 
-    void setAutoRotate(bool enabled) { m_autoRotate = enabled; }
-    bool isAutoRotate() const { return m_autoRotate; }
-    void setAutoRotateSpeed(float speed) { m_autoRotateSpeed = speed; }
-
 private:
     QTimer* m_renderTimer = nullptr;
-
-    bool m_autoRotate = true;
-    float m_autoRotateSpeed = 1.0f;
 
     bool m_isMousePressed = false;
     float m_lastMouseX = 0.0f;

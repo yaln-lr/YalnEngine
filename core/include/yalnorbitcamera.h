@@ -38,8 +38,8 @@ public:
     // ---- 接口适配：目标/位置变化时同步球坐标 ----
     // 移动目标点：保持 yaw/pitch/distance 不变，跟随移动
     void setTarget(const glm::vec3& target) override;
-    // 直接指定位置：反解出 yaw/pitch/distance（这样 QtViewer 的
-    // "旋转位置后调 setPosition" 的自动旋转逻辑无需修改即可生效）
+    // 直接指定位置：反解出 yaw/pitch/distance（外部设置相机位置时
+    // 保持球坐标与 position/target 一致）
     void setPosition(const glm::vec3& position) override;
 
 private:

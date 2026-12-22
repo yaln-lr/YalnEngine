@@ -32,6 +32,8 @@ set(VIEWER_SOURCES
     src/qtviewer.cpp
     src/yalsplithandle.cpp
     src/mainwin.cpp
+    src/yalnmodelloader.cpp
+    src/yalnobjloader.cpp
     src/yalnscenefactory.cpp
     src/yalnvillagetextures.cpp
     src/yalnmodematerial.cpp
@@ -43,6 +45,8 @@ set(VIEWER_HEADERS
     include/qtviewer.h
     include/yalsplithandle.h
     include/mainwin.h
+    include/yalnmodelloader.h
+    include/yalnobjloader.h
     include/yalnscenefactory.h
     include/yalnvillagetextures.h
     include/yalnmodematerial.h
@@ -60,6 +64,7 @@ add_executable(${PROJECT_NAME}
 target_include_directories(${PROJECT_NAME} PRIVATE 
     ${CMAKE_SOURCE_DIR}/core/include
     ${CMAKE_SOURCE_DIR}/viewer/include
+    ${CMAKE_SOURCE_DIR}/thirdparty/rapidobj/include
     ${Vulkan_INCLUDE_DIRS}
     ${GLM_INCLUDE_DIRS}
     ${EIGEN_INCLUDE_DIRS}

@@ -40,6 +40,7 @@ public:
 
 private slots:
     void onLoadVillage();
+    void onLoadModel();
     void onDemoVertexPcn();
     void onRenderModeTriggered(QAction* action);
     void onToggleSplit(bool enabled);
@@ -59,6 +60,8 @@ private:
     void layoutSplitHandle();  // 手柄随容器尺寸/比例重新定位
     void applyRenderExtensionDemo();   // 兼容旧的 --demo-render-extension 演示
     void ensureVillageMaterials();     // 首次加载时创建村庄纹理/材质（幂等）
+    void registerModelLoaders();       // 注册支持的模型加载器（OBJ 等）
+    void loadModelFile(const QString& filePath);  // 加载指定模型文件（菜单/命令行共用）
     void showStatus(const QString& text);
 
 private:

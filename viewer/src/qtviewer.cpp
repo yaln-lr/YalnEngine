@@ -12,8 +12,6 @@
 QtViewer::QtViewer(QWindow* parent)
     : QWindow(parent)
     , YalnView()
-    , m_autoRotate(true)
-    , m_autoRotateSpeed(1.0f)
     , m_isMousePressed(false)
     , m_lastMouseX(0.0f)
     , m_lastMouseY(0.0f)
@@ -137,21 +135,6 @@ void QtViewer::flushPendingResize()
 void QtViewer::onFrameTimeout()
 {
     flushPendingResize();
-
-    // 自动旋转：绕竖直轴 Z 水平公转（引擎 Z 轴向上）
-    if (m_autoRotate && camera()) {
-        YalnCameraPtr cam = camera();
-        glm::vec3 pos = cam->getPosition();
-        float angle = m_autoRotateSpeed * 0.016f;
-
-        float cosA = glm::cos(angle);
-        float sinA = glm::sin(angle);
-        float x = pos.x * cosA - pos.y * sinA;
-        float y = pos.x * sinA + pos.y * cosA;
-        pos = glm::vec3(x, y, pos.z);   // 高度 z 不变
-
-        cam->setPosition(pos);
-    }
 
     // 绘制帧
     drawFrame();
@@ -280,11 +263,6 @@ void QtViewer::handleKeyInput(int key, bool pressed)
         // R：重置所有变换
         case Qt::Key_R:
             resetTransform();
-            return;
-
-        // Space：切换自动旋转
-        case Qt::Key_Space:
-            m_autoRotate = !m_autoRotate;
             return;
     }
 
@@ -442,5 +420,4 @@ void QtViewer::resetTransform()
         camera()->setPosition(glm::vec3(2.0f, 2.0f, 2.0f));
         camera()->setTarget(glm::vec3(0.0f, 0.0f, 0.0f));
     }
-    m_autoRotate = true;
 }

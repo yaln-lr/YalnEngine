@@ -4,12 +4,16 @@
 #include "../include/yalsplithandle.h"
 #include "../include/yalnscenefactory.h"
 #include "../include/yalnrendermodecontroller.h"
+#include "../include/yalnmodelloader.h"
+#include "../include/yalnobjloader.h"
 
 #include "yalnforwardpipeline.h"
 
 #include <QAction>
 #include <QComboBox>
+#include <QDir>
 #include <QDockWidget>
+#include <QFileDialog>
 #include <QActionGroup>
 #include <QApplication>
 #include <QSignalBlocker>
@@ -45,6 +49,7 @@ YalnMainWin::YalnMainWin(QWidget* parent)
 {
     buildUi();
     connectSignals();
+    registerModelLoaders();
 
     setWindowTitle("Yaln Vulkan Viewer");
     resize(1280, 800);
@@ -108,11 +113,8 @@ void YalnMainWin::buildUi()
     exitAction->setShortcut(QKeySequence("Ctrl+Q"));
     exitAction->setObjectName("exitAction");
 
-    // ---- 视图菜单：自动旋转 + 渲染模式 ----
+    // ---- 视图菜单：渲染模式 ----
     QMenu* viewMenu = menuBar->addMenu("&View");
-    QAction* toggleRotateAction = viewMenu->addAction("&Auto Rotate");
-    toggleRotateAction->setCheckable(true);
-    toggleRotateAction->setChecked(true);
 
     QMenu* modeMenu = viewMenu->addMenu(QString::fromUtf8("渲染模式(&R)"));
     m_modeGroup = new QActionGroup(this);
@@ -146,6 +148,10 @@ void YalnMainWin::buildUi()
     QAction* loadAction = sceneMenu->addAction(QString::fromUtf8("加载村庄场景"));
     loadAction->setShortcut(QKeySequence("Ctrl+L"));
     loadAction->setObjectName("loadSceneAction");
+    QAction* loadModelAction = sceneMenu->addAction(QString::fromUtf8("加载模型文件...(&M)"));
+    loadModelAction->setShortcut(QKeySequence("Ctrl+M"));
+    loadModelAction->setObjectName("loadModelAction");
+    sceneMenu->addSeparator();
     QAction* demoAction = sceneMenu->addAction(QString::fromUtf8("应用材质/管线示例"));
     demoAction->setObjectName("demoAction");
 
@@ -155,7 +161,6 @@ void YalnMainWin::buildUi()
     aboutAction->setObjectName("aboutAction");
 
     resetAction->setObjectName("resetAction");
-    toggleRotateAction->setObjectName("toggleRotateAction");
 
     // ---- 右侧分屏属性面板（默认隐藏，开启分屏时显示）----
     buildSplitPanel(this);
@@ -226,15 +231,14 @@ void YalnMainWin::connectSignals()
     QAction* resetAction = findChild<QAction*>("resetAction");
     QAction* exitAction = findChild<QAction*>("exitAction");
     QAction* loadAction = findChild<QAction*>("loadSceneAction");
+    QAction* loadModelAction = findChild<QAction*>("loadModelAction");
     QAction* demoAction = findChild<QAction*>("demoAction");
     QAction* aboutAction = findChild<QAction*>("aboutAction");
-    QAction* toggleRotateAction = findChild<QAction*>("toggleRotateAction");
 
     connect(resetAction, &QAction::triggered, m_viewer, &QtViewer::resetTransform);
-    connect(toggleRotateAction, &QAction::toggled,
-            m_viewer, &QtViewer::setAutoRotate);
 
     connect(loadAction, &QAction::triggered, this, &YalnMainWin::onLoadVillage);
+    connect(loadModelAction, &QAction::triggered, this, &YalnMainWin::onLoadModel);
     connect(m_modeGroup, &QActionGroup::triggered,
             this, &YalnMainWin::onRenderModeTriggered);
 
@@ -377,6 +381,135 @@ void YalnMainWin::ensureVillageMaterials()
 
     m_villageMats.ready = true;
     showStatus(QString::fromUtf8("村庄纹理/材质已就绪"));
+}
+
+void YalnMainWin::registerModelLoaders()
+{
+    YalnModelManager& manager = YalnModelManager::instance();
+
+    // 幂等：已在构造时注册一次即可；后续调用不重复注册
+    static bool registered = false;
+    if (registered)
+    {
+        return;
+    }
+    registered = true;
+
+    manager.registerLoader(std::make_unique<YalnObjModelLoader>());
+    manager.setDefaultDirectory(
+        std::filesystem::path("F:/YalnEngine_OpenCode_Proj/assets/models"));
+}
+
+void YalnMainWin::onLoadModel()
+{
+    if (!m_viewer->isInitialized())
+    {
+        showStatus("Vulkan 未初始化");
+        return;
+    }
+
+    YalnModelManager& manager = YalnModelManager::instance();
+    const QString startDir = QString::fromStdString(manager.defaultDirectory().string());
+    const QString fileName = QFileDialog::getOpenFileName(
+        this,
+        QString::fromUtf8("选择模型文件"),
+        startDir,
+        QString::fromStdString(manager.fileDialogFilter()));
+    if (fileName.isEmpty())
+    {
+        return;
+    }
+    loadModelFile(fileName);
+}
+
+void YalnMainWin::loadModelFile(const QString& fileName)
+{
+    if (!m_viewer->isInitialized())
+    {
+        showStatus("Vulkan 未初始化");
+        return;
+    }
+
+    YalnModelManager& manager = YalnModelManager::instance();
+    const std::filesystem::path modelPath(fileName.toStdWString());
+    IYalnModelLoader* loader = manager.loaderFor(modelPath);
+    if (loader == nullptr)
+    {
+        showStatus(QString::fromUtf8("不支持的模型格式: %1")
+                       .arg(QString::fromStdString(modelPath.extension().string())));
+        return;
+    }
+
+    showStatus(QString::fromUtf8("正在加载模型: %1 ...")
+                   .arg(QString::fromStdString(modelPath.filename().string())));
+    QApplication::processEvents();
+
+    // 清场景 + 网格库（顺序同 onLoadVillage：先清场景树，再释放 CPU 网格）
+    m_viewer->clearScene();
+    YalnMeshLibrary* meshes = m_viewer->meshLibrary();
+    if (meshes == nullptr)
+    {
+        showStatus("网格库不可用");
+        return;
+    }
+    meshes->clear();
+
+    YalnModelLoadContext context(*m_viewer);
+    std::string error;
+    YalnModelAsset asset = loader->load(modelPath, context, error);
+    if (asset.empty())
+    {
+        showStatus(QString::fromUtf8("模型加载失败: %1")
+                       .arg(QString::fromStdString(error)));
+        return;
+    }
+
+    // 支持可选命令行 --fit-camera=0 关闭自动取景（默认开启）
+    const QStringList args = QApplication::arguments();
+    const bool fitCamera = !args.contains("--no-fit-camera");
+    if (fitCamera && asset.cameraHint.valid)
+    {
+        YalnCameraPtr camera = m_viewer->camera();
+        if (camera)
+        {
+            camera->setPosition(asset.cameraHint.position);
+            camera->setTarget(asset.cameraHint.target);
+            camera->setUp(asset.cameraHint.up);
+
+            // 同步投影深度范围：大尺度模型（如米制城市）需要更远的 far，
+            // 否则整个模型落在远裁剪面之外、被视锥剔除（表现为看不到模型）。
+            // fov 沿用相机当前值（45°），aspect 用视口实际宽高比。
+            const float aspect = (m_viewer->height() > 0)
+                ? static_cast<float>(m_viewer->width()) / static_cast<float>(m_viewer->height())
+                : 1280.0f / 800.0f;
+            camera->setPerspective(45.0f, aspect,
+                                   asset.cameraHint.nearPlane,
+                                   asset.cameraHint.farPlane);
+        }
+    }
+
+    m_viewer->scene()->setRoot(std::move(asset.root));
+    for (auto& light : asset.lights)
+    {
+        m_viewer->scene()->addLight(std::move(light));
+    }
+
+    if (!m_viewer->rebuildScene())
+    {
+        showStatus(QString::fromUtf8("模型 GPU 缓冲构建失败"));
+        return;
+    }
+
+    if (m_modeController)
+    {
+        m_modeController->refreshScene();
+        m_modeController->setMode(m_modeController->mode());
+    }
+
+    showStatus(QString::fromUtf8("已加载 %1：%2 网格 / %3 三角面")
+                   .arg(QString::fromStdString(std::string(loader->name())))
+                   .arg(asset.meshCount)
+                   .arg(asset.triangleCount));
 }
 
 void YalnMainWin::onLoadVillage()
@@ -739,6 +872,16 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
     else if (args.contains("--load-village"))
     {
         onLoadVillage();
+    }
+
+    // --load-model=<path>：命令行直接加载模型（自动化/CI 用，与菜单同一入口）
+    for (const QString& arg : args)
+    {
+        if (arg.startsWith("--load-model="))
+        {
+            loadModelFile(arg.mid(13));
+            break;
+        }
     }
 
     // --mode=0..4：Normal / WhiteModel / Wireframe / WhiteAndWire / NormalAndWire

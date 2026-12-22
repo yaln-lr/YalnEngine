@@ -26,10 +26,11 @@ YalnRenderModeController::YalnRenderModeController(YalnView& view)
 
 YalnRenderModeController::~YalnRenderModeController() = default;
 
-void YalnRenderModeController::collectDrawables(YalnNode* node,
-                                                std::vector<YalnDrawable*>& out)
+void YalnRenderModeController::collectDrawables(
+    const std::shared_ptr<YalnNode>& node,
+    std::vector<std::shared_ptr<YalnDrawable>>& out)
 {
-    if (node == nullptr)
+    if (!node)
     {
         return;
     }
@@ -37,26 +38,26 @@ void YalnRenderModeController::collectDrawables(YalnNode* node,
     {
         if (drawable != nullptr)
         {
-            out.push_back(drawable.get());
+            out.push_back(drawable);
         }
     }
     for (const auto& child : node->children())
     {
         if (child != nullptr)
         {
-            collectDrawables(child.get(), out);
+            collectDrawables(child, out);
         }
     }
 }
 
 void YalnRenderModeController::refreshScene()
 {
-    std::vector<YalnDrawable*> drawables;
-    collectDrawables(m_view.scene().root(), drawables);
+    std::vector<std::shared_ptr<YalnDrawable>> drawables;
+    collectDrawables(m_view.scene()->root(), drawables);
 
     m_originalStates.clear();
     m_originalStates.reserve(drawables.size());
-    for (YalnDrawable* drawable : drawables)
+    for (const auto& drawable : drawables)
     {
         DrawableState state;
         state.drawable = drawable;
@@ -160,7 +161,7 @@ void YalnRenderModeController::addOverlayAll(YalnMaterialHandle material)
 
 bool YalnRenderModeController::setMode(YalnRenderMode mode)
 {
-    if (!m_view.isInitialized() || m_view.scene().isEmpty())
+    if (!m_view.isInitialized() || m_view.scene()->isEmpty())
     {
         std::cerr << "[RenderMode] 未初始化或场景为空，无法切换渲染模式" << std::endl;
         return false;

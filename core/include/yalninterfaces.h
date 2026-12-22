@@ -451,9 +451,9 @@ public:
     virtual ~IYalnScene() = default;
 
     // ---- 场景树 ----
-    // 替换根节点（接管所有权，整棵旧树被销毁）
-    virtual void setRoot(std::unique_ptr<YalnNode> root) = 0;
-    virtual YalnNode* root() = 0;
+    // 替换根节点（共享所有权；最后一个持有者释放时销毁）
+    virtual void setRoot(std::shared_ptr<YalnNode> root) = 0;
+    virtual std::shared_ptr<YalnNode> root() = 0;
 
     // 每帧调用：重算世界矩阵 + 收集可绘制实例。
     // cameraPosition 供公告板等行为节点使用。
@@ -463,10 +463,10 @@ public:
     virtual const std::vector<YalnDrawableInstance>& instances() const = 0;
 
     // ---- 灯光 ----
-    // 场景级光源（Ambient/Directional/Point/Spot），场景拥有所有权；
+    // 场景级光源（Ambient/Directional/Point/Spot），场景共享所有权；
     // 渲染器每帧打包进 YalnFrameUniform，动态光源上限 YALN_MAX_LIGHTS
-    virtual void addLight(std::unique_ptr<YalnLight> light) = 0;
-    virtual const std::vector<std::unique_ptr<YalnLight>>& lights() const = 0;
+    virtual void addLight(std::shared_ptr<YalnLight> light) = 0;
+    virtual const std::vector<std::shared_ptr<YalnLight>>& lights() const = 0;
 
     // 清空场景树与光源（GPU 驻留由调用方另行清理，见 YalnRenderWorld::clear）
     virtual void clear() = 0;
@@ -484,7 +484,7 @@ public:
 struct YALN_CORE_EXPORT YalnFrameInput
 {
     const std::vector<YalnDrawItem>*                   drawItems = nullptr;
-    const std::vector<std::unique_ptr<YalnLight>>*     lights    = nullptr;
+    const std::vector<std::shared_ptr<YalnLight>>*     lights    = nullptr;
     YalnCamera*                                        camera    = nullptr;
 };
 

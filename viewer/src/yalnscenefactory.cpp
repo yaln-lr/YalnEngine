@@ -24,7 +24,7 @@ YalnMeshHandle addMesh(YalnMeshLibrary& library, Args&&... args)
 template <typename T>
 T* addLight(YalnSceneAsset& asset)
 {
-    auto light = std::make_unique<T>();
+    auto light = std::make_shared<T>();
     T* ptr = light.get();
     asset.lights.push_back(std::move(light));
     return ptr;
@@ -36,7 +36,7 @@ T* addLight(YalnSceneAsset& asset)
 YalnSceneAsset YalnSceneFactory::createEmpty()
 {
     YalnSceneAsset asset;
-    asset.root = std::make_unique<YalnGroupNode>("Root");
+    asset.root = std::make_shared<YalnGroupNode>("Root");
     return asset;
 }
 
@@ -47,7 +47,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
     const YalnVillageMaterials M = mats ? *mats : YalnVillageMaterials{};
 
     YalnSceneAsset asset;
-    asset.root = std::make_unique<YalnGroupNode>("Root");
+    asset.root = std::make_shared<YalnGroupNode>("Root");
     YalnNode* root = asset.root.get();
 
     // 叶子工厂：网格所有权在库中，绘制项只保存 库引用 + 句柄
@@ -55,8 +55,8 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
                               const Eigen::Vector3f& pos,
                               YalnMaterialHandle material = YALN_INVALID_MATERIAL)
     {
-        auto leaf = std::make_unique<YalnLeafNode>(name);
-        auto drawable = std::make_unique<YalnMeshDrawable>(meshes, mesh);
+        auto leaf = std::make_shared<YalnLeafNode>(name);
+        auto drawable = std::make_shared<YalnMeshDrawable>(meshes, mesh);
         if (material.valid())
         {
             drawable->setMaterial(material);
@@ -108,7 +108,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
 
     // ---- 子树工厂：树 = 树干 + 双层球冠 ----
     auto makeTree = [trunkMesh, canopyMeshA, canopyMeshB, &M, &makeLeaf](const std::string& name, float scale) {
-        auto tree = std::make_unique<YalnGroupNode>(name);
+        auto tree = std::make_shared<YalnGroupNode>(name);
         tree->setScale(Eigen::Vector3f::Constant(scale));
 
         auto trunk = makeLeaf(name + ".trunk", trunkMesh, Eigen::Vector3f(0.0f, 0.0f, 0.4f), M.barkMat);
@@ -124,7 +124,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
     // ---- 子树工厂：房子 = 四面墙 + 门 + 四扇窗 + 屋顶 ----
     auto makeHouse = [wallFrontMesh, wallSideMesh, doorMesh, windowMeshF, windowMeshS,
                       roofMesh, flatRoofMesh, &M, &makeLeaf](const std::string& name, bool withFlatRoofOption) {
-        auto house = std::make_unique<YalnGroupNode>(name);
+        auto house = std::make_shared<YalnGroupNode>(name);
         constexpr float kWallH = 1.6f;
 
         auto addLeaf = [&house, &makeLeaf](const std::string& leafName, YalnMeshHandle mesh,
@@ -142,10 +142,10 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
         addLeaf(name + ".winL",  windowMeshS, Eigen::Vector3f(-1.16f,  0.0f,  1.0f), M.glassMat);
         addLeaf(name + ".winR",  windowMeshS, Eigen::Vector3f( 1.16f,  0.0f,  1.0f), M.glassMat);
 
-        std::unique_ptr<YalnNode> roof;
+        std::shared_ptr<YalnNode> roof;
         if (withFlatRoofOption)
         {
-            auto roofSwitch = std::make_unique<YalnSwitchNode>(name + ".roofStyle");
+            auto roofSwitch = std::make_shared<YalnSwitchNode>(name + ".roofStyle");
             roofSwitch->addChild(makeLeaf(name + ".roofPyramid", roofMesh, Eigen::Vector3f(0.0f, 0.0f, 2.0f), M.roofMat));
             roofSwitch->addChild(makeLeaf(name + ".roofFlat", flatRoofMesh, Eigen::Vector3f(0.0f, 0.0f, 1.725f), M.flatRoofMat));
             roofSwitch->setActiveChild(name + ".roofPyramid");
@@ -187,7 +187,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
         }
 
         const Eigen::Vector3f lakeCenter(8.0f, -9.0f, 0.02f);
-        auto lakeBody = std::make_unique<YalnGroupNode>("lake");
+        auto lakeBody = std::make_shared<YalnGroupNode>("lake");
         lakeBody->addChild(makeLeaf("lake.center", lakeCenterMesh, lakeCenter, M.waterMat));
         for (int i = 0; i < 6; i++)
         {
@@ -197,7 +197,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
         }
         root->addChild(std::move(lakeBody));
 
-        auto bridge = std::make_unique<YalnGroupNode>("bridge");
+        auto bridge = std::make_shared<YalnGroupNode>("bridge");
         bridge->setPosition(Eigen::Vector3f(-2.0f, -8.8f, 0.06f));
         bridge->addChild(makeLeaf("bridge.deck", bridgeMesh, Eigen::Vector3f(0.0f, 0.0f, 0.0f), M.woodMat));
 
@@ -245,7 +245,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
     // ---- 山脉 ----
     auto makeMountain = [mountainMesh, snowCapMesh, &M, &makeLeaf](const std::string& name,
                                                     const Eigen::Vector3f& pos, float scale) {
-        auto m = std::make_unique<YalnGroupNode>(name);
+        auto m = std::make_shared<YalnGroupNode>(name);
         m->setPosition(pos);
         m->setScale(Eigen::Vector3f::Constant(scale));
         m->addChild(makeLeaf(name + ".body", mountainMesh, Eigen::Vector3f(0.0f, 0.0f, 1.6f), M.stoneMat));
@@ -340,7 +340,7 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
         for (size_t i = 0; i < std::size(poleXs); i++)
         {
             const std::string base = "pole" + std::to_string(i + 1);
-            auto pole = std::make_unique<YalnGroupNode>(base);
+            auto pole = std::make_shared<YalnGroupNode>(base);
             pole->setPosition(Eigen::Vector3f(poleXs[i], wireY, 0.0f));
             pole->addChild(makeLeaf(base + ".post", ppoleMesh, Eigen::Vector3f(0.0f, 0.0f, 1.0f), M.woodMat));
             pole->addChild(makeLeaf(base + ".arm", crossarmMesh, Eigen::Vector3f(0.0f, 0.0f, 1.8f), M.woodMat));
@@ -361,12 +361,12 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
 
     // ---- 风车 ----
     {
-        auto windmill = std::make_unique<YalnGroupNode>("windmill");
-        auto windmillPos = std::make_unique<YalnTranslateNode>("windmill.pos");
+        auto windmill = std::make_shared<YalnGroupNode>("windmill");
+        auto windmillPos = std::make_shared<YalnTranslateNode>("windmill.pos");
         windmillPos->setOffset(Eigen::Vector3f(-5.5f, 9.5f, 0.0f));
         windmillPos->addChild(makeLeaf("windmill.base", poleMesh, Eigen::Vector3f(0.0f, 0.0f, 1.1f)));
 
-        auto rotor = std::make_unique<YalnSpinNode>("windmill.rotor");
+        auto rotor = std::make_shared<YalnSpinNode>("windmill.rotor");
         rotor->setPosition(Eigen::Vector3f(0.0f, 0.0f, 2.2f));
         rotor->setAxis(Eigen::Vector3f(0.0f, 1.0f, 0.0f));
         rotor->setSpeed(glm::radians(120.0f));
@@ -380,19 +380,19 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
 
     // ---- 公告板 ----
     {
-        auto marker = std::make_unique<YalnBillboardNode>("marker");
+        auto marker = std::make_shared<YalnBillboardNode>("marker");
         marker->setPosition(Eigen::Vector3f(-5.5f, 9.5f, 3.4f));
-        marker->attachDrawable(std::make_unique<YalnMeshDrawable>(meshes, markerMesh));
+        marker->attachDrawable(std::make_shared<YalnMeshDrawable>(meshes, markerMesh));
         root->addChild(std::move(marker));
     }
 
     // ---- 变换链岩石 ----
     {
-        auto rock = std::make_unique<YalnTranslateNode>("rock");
+        auto rock = std::make_shared<YalnTranslateNode>("rock");
         rock->setOffset(Eigen::Vector3f(14.5f, 10.0f, 0.0f));
-        auto rockTilt = std::make_unique<YalnRotateNode>("rock.tilt");
+        auto rockTilt = std::make_shared<YalnRotateNode>("rock.tilt");
         rockTilt->setAxisAngle(Eigen::Vector3f(0.0f, 1.0f, 0.0f), glm::radians(-18.0f));
-        auto rockSize = std::make_unique<YalnScaleNode>("rock.size");
+        auto rockSize = std::make_shared<YalnScaleNode>("rock.size");
         rockSize->setScaleFactor(Eigen::Vector3f(1.3f, 1.0f, 0.8f));
         rockSize->addChild(makeLeaf("rock.body", rockMesh, Eigen::Vector3f(0.0f, 0.0f, 0.35f), M.stoneMat));
         rockTilt->addChild(std::move(rockSize));

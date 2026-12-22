@@ -250,7 +250,7 @@ void YalnMainWin::connectSignals()
             this, &YalnMainWin::onSplitModeChanged);
 
     connect(demoAction, &QAction::triggered, [this]() {
-        if (!m_viewer->isInitialized() || m_viewer->scene().isEmpty())
+        if (!m_viewer->isInitialized() || m_viewer->scene()->isEmpty())
         {
             showStatus("请先加载场景");
             return;
@@ -407,10 +407,10 @@ void YalnMainWin::onLoadVillage()
         return;
     }
 
-    m_viewer->scene().setRoot(std::move(asset.root));
+    m_viewer->scene()->setRoot(std::move(asset.root));
     for (auto& light : asset.lights)
     {
-        m_viewer->scene().addLight(std::move(light));
+        m_viewer->scene()->addLight(std::move(light));
     }
 
     if (!m_viewer->rebuildScene())
@@ -602,7 +602,7 @@ void YalnMainWin::onDemoVertexPcn()
 
     // 1. 加载村庄场景作为背景
     onLoadVillage();
-    if (m_viewer->scene().isEmpty())
+    if (m_viewer->scene()->isEmpty())
     {
         showStatus("场景加载失败，无法演示 PCN 顶点格式");
         return;
@@ -647,11 +647,11 @@ void YalnMainWin::onDemoVertexPcn()
     }
 
     // 5. 挂到场景树：具名叶子节点 + 绘制项（材质随绘制项一起设置）
-    auto leaf = std::make_unique<YalnLeafNode>("pcnDemo");
-    auto drawable = std::make_unique<YalnMeshDrawable>(*m_viewer->meshLibrary(), pcnMesh);
+    auto leaf = std::make_shared<YalnLeafNode>("pcnDemo");
+    auto drawable = std::make_shared<YalnMeshDrawable>(*m_viewer->meshLibrary(), pcnMesh);
     drawable->setMaterial(material);
     leaf->attachDrawable(std::move(drawable));
-    m_viewer->scene().root()->addChild(std::move(leaf));
+    m_viewer->scene()->root()->addChild(std::move(leaf));
 
     // 6. 上传网格 GPU 缓冲（rebuildScene 内部会先等待设备空闲）
     if (!m_viewer->rebuildScene())
@@ -678,7 +678,7 @@ void YalnMainWin::applyRenderExtensionDemo()
         desc.defaultPipeline = YALN_DEFAULT_PIPELINE;
         tintMaterial = m_viewer->createMaterial(desc);
     }
-    if (YalnNode* windmill = m_viewer->scene().root()->find("windmill"))
+    if (auto windmill = m_viewer->scene()->root()->find("windmill"))
     {
         windmill->setMaterialRecursive(tintMaterial);
     }
@@ -730,7 +730,7 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
     else if (args.contains("--demo-render-extension"))
     {
         onLoadVillage();
-        if (!m_viewer->scene().isEmpty())
+        if (!m_viewer->scene()->isEmpty())
         {
             applyRenderExtensionDemo();
             m_modeController->refreshScene();

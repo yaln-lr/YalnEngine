@@ -119,7 +119,7 @@ public:
 private:
     struct DrawableState
     {
-        YalnDrawable* drawable = nullptr;
+        std::shared_ptr<YalnDrawable> drawable;
         YalnMaterialHandle primary = YALN_INVALID_MATERIAL;
         std::vector<YalnMaterialHandle> overlays;
     };
@@ -129,7 +129,8 @@ private:
     void restoreDrawableStates();
     void setPrimaryAll(YalnMaterialHandle material);
     void addOverlayAll(YalnMaterialHandle material);
-    static void collectDrawables(YalnNode* node, std::vector<YalnDrawable*>& out);
+    static void collectDrawables(const std::shared_ptr<YalnNode>& node,
+                                 std::vector<std::shared_ptr<YalnDrawable>>& out);
 
 private:
     YalnView& m_view;

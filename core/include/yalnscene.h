@@ -31,26 +31,27 @@ public:
     YalnScene& operator=(const YalnScene&) = delete;
 
     // ---- 场景树 ----
-    void setRoot(std::unique_ptr<YalnNode> root) override;
-    YalnNode* root() override { return m_root.get(); }
+    void setRoot(std::shared_ptr<YalnNode> root) override;
+    std::shared_ptr<YalnNode> root() override { return m_root; }
+    std::shared_ptr<YalnNode> rootPtr() const { return m_root; }   // 兼容别名
 
     void update(const glm::vec3& cameraPosition = glm::vec3(0.0f)) override;
     const std::vector<YalnDrawableInstance>& instances() const override { return m_instances; }
 
     void clear() override;
 
-    // ---- 灯光（场景拥有所有权；clear() 一并清空）----
-    void addLight(std::unique_ptr<YalnLight> light) override { m_lights.push_back(std::move(light)); }
-    const std::vector<std::unique_ptr<YalnLight>>& lights() const override { return m_lights; }
+    // ---- 灯光（场景共享所有权；clear() 一并清空）----
+    void addLight(std::shared_ptr<YalnLight> light) override { m_lights.push_back(std::move(light)); }
+    const std::vector<std::shared_ptr<YalnLight>>& lights() const override { return m_lights; }
 
     bool isEmpty() const override { return m_root->countDrawables() == 0; }
 
 private:
-    std::unique_ptr<YalnNode> m_root;   // 根节点（默认组节点，永远非空）
+    std::shared_ptr<YalnNode> m_root;   // 根节点（默认组节点，永远非空）
 
     std::vector<YalnDrawableInstance> m_instances;   // update() 后有效
 
-    std::vector<std::unique_ptr<YalnLight>> m_lights;   // 场景级光源
+    std::vector<std::shared_ptr<YalnLight>> m_lights;   // 场景级光源
 };
 
 #endif // YALN_SCENE_H

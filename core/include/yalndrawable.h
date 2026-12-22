@@ -161,8 +161,8 @@ private:
 //  遍历中间产物：节点树收集出的"绘制实例"（场景层再绑定 GPU 缓冲）
 // ============================================================================
 struct YALN_CORE_EXPORT YalnDrawableInstance {
-    YalnDrawable* drawable = nullptr;
-    glm::mat4     world{ 1.0f };
+    std::shared_ptr<YalnDrawable> drawable;
+    glm::mat4                     world{ 1.0f };
 };
 
 #endif // YALN_DRAWABLE_H

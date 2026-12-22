@@ -5,12 +5,12 @@
 YalnScene::YalnScene()
 {
     // 默认根节点：组节点（用户可 setRoot 整体替换）
-    m_root = std::make_unique<YalnGroupNode>("Root");
+    m_root = std::make_shared<YalnGroupNode>("Root");
 }
 
 // ======================== 场景树 ========================
 
-void YalnScene::setRoot(std::unique_ptr<YalnNode> root)
+void YalnScene::setRoot(std::shared_ptr<YalnNode> root)
 {
     if (root == nullptr)
     {
@@ -33,7 +33,7 @@ void YalnScene::update(const glm::vec3& cameraPosition)
 
 void YalnScene::clear()
 {
-    m_root = std::make_unique<YalnGroupNode>("Root");
+    m_root = std::make_shared<YalnGroupNode>("Root");
     m_instances.clear();
     m_lights.clear();
 }

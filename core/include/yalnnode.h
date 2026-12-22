@@ -34,7 +34,7 @@
 //  每帧由场景调用 updateWorld(parentWorld, cameraPosition) 自顶向下重算。
 // ============================================================================
 
-class YALN_CORE_EXPORT YalnNode
+class YALN_CORE_EXPORT YalnNode : public std::enable_shared_from_this<YalnNode>
 {
 public:
     enum class Type {
@@ -53,20 +53,22 @@ public:
 
     // ---- 树结构 ----
     // 叶子节点拒绝子节点；同名子节点拒绝（find 依赖名字唯一性）
-    bool addChild(std::unique_ptr<YalnNode> child);
+    bool addChild(std::shared_ptr<YalnNode> child);
 
     // 移除并销毁指定名字的子节点（找不到返回 false）
     bool removeChild(const std::string& name);
 
     // 组节点拒绝绘制项
-    bool attachDrawable(std::unique_ptr<YalnDrawable> drawable);
+    bool attachDrawable(std::shared_ptr<YalnDrawable> drawable);
 
     // 移除指定下标的绘制项（越界返回 false）
     bool detachDrawable(size_t index);
 
-    YalnNode* find(const std::string& name);   // 深度优先，含自身
+    std::shared_ptr<YalnNode> find(const std::string& name);   // 深度优先，含自身
 
-    YalnNode* parent() const { return m_parent; }
+    // 向上回指用 weak_ptr：父节点强持有子节点，若此处也用 shared_ptr 会形成环，
+    // 导致整棵树引用计数永不归零。调用方用 parent().lock() 取得临时 shared_ptr。
+    std::weak_ptr<YalnNode> parent() const { return m_parent; }
     const std::string& name() const { return m_name; }
     void rename(const std::string& name) { m_name = name; }
 
@@ -77,8 +79,8 @@ public:
     size_t countNodes() const;
     size_t countDrawables() const;
 
-    const std::vector<std::unique_ptr<YalnNode>>&     children()  const { return m_children; }
-    const std::vector<std::unique_ptr<YalnDrawable>>& drawables() const { return m_drawables; }
+    const std::vector<std::shared_ptr<YalnNode>>&     children()  const { return m_children; }
+    const std::vector<std::shared_ptr<YalnDrawable>>& drawables() const { return m_drawables; }
 
     // 递归设置整棵子树的材质 / Pass 掩码（便于按组切换外观）
     void setMaterialRecursive(YalnMaterialHandle material)
@@ -218,11 +220,11 @@ protected:
     virtual bool acceptsChildren()  const { return true; }
     virtual bool acceptsDrawables() const { return true; }
 
-    YalnNode* m_parent = nullptr;
+    std::weak_ptr<YalnNode> m_parent;   // 弱回指父节点（避免与子节点 shared_ptr 形成环）
     std::string m_name;
 
-    std::vector<std::unique_ptr<YalnNode>>     m_children;
-    std::vector<std::unique_ptr<YalnDrawable>> m_drawables;
+    std::vector<std::shared_ptr<YalnNode>>     m_children;
+    std::vector<std::shared_ptr<YalnDrawable>> m_drawables;
 
     Eigen::Vector3f       m_position{ Eigen::Vector3f::Zero() };
     Eigen::Quaternionf    m_orientation{ Eigen::Quaternionf::Identity() };

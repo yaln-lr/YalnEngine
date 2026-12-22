@@ -91,7 +91,9 @@ public:
     const IYalnRenderPass& renderPass()    const { return *m_renderPass; }
     const IYalnPipeline&  pipeline()       const { return *m_pipeline; }
     IYalnRenderer&        renderer()       const { return *m_renderer; }
-    IYalnScene&           scene()          const { return *m_scene; }
+    std::shared_ptr<IYalnScene> scene()     const { return m_scene; }   // 共享场景对象
+    IYalnScene&           sceneRef()       const { return *m_scene; }   // 引用别名
+    std::shared_ptr<IYalnScene> scenePtr() const { return m_scene; }   // 兼容别名
 
     IYalnShaderProgram* shaderProgram() const { return m_shaderProgram.get(); }
     IYalnFramePipeline* framePipeline() const;
@@ -184,7 +186,7 @@ private:
     std::unique_ptr<IYalnPipeline>   m_pipeline    = std::make_unique<YalnGraphicsPipeline>();
     std::unique_ptr<IYalnFramePipeline> m_framePipeline;
     std::unique_ptr<IYalnRenderer>   m_renderer    = std::make_unique<YalnRenderer>();
-    std::unique_ptr<IYalnScene>      m_scene       = std::make_unique<YalnScene>();
+    std::shared_ptr<IYalnScene>      m_scene       = std::make_shared<YalnScene>();
 
     // 场景的 GPU 驻留视图（与场景图分离；rebuildScene 时全量同步）
     YalnRenderWorld m_renderWorld;

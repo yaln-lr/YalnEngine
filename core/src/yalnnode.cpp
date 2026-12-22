@@ -18,7 +18,7 @@ glm::mat4 YalnNode::localMatrix() const
     return toGlmTRS(m_position, m_orientation, m_scale);
 }
 
-bool YalnNode::addChild(std::unique_ptr<YalnNode> child)
+bool YalnNode::addChild(std::shared_ptr<YalnNode> child)
 {
     if (child == nullptr)
     {
@@ -47,7 +47,7 @@ bool YalnNode::addChild(std::unique_ptr<YalnNode> child)
         return false;
     }
 
-    child->m_parent = this;
+    child->m_parent = shared_from_this();
     m_children.push_back(std::move(child));
     return true;
 }
@@ -58,7 +58,7 @@ bool YalnNode::removeChild(const std::string& name)
     {
         if ((*it)->name() == name)
         {
-            (*it)->m_parent = nullptr;
+            (*it)->m_parent.reset();
             m_children.erase(it);
             return true;
         }
@@ -66,7 +66,7 @@ bool YalnNode::removeChild(const std::string& name)
     return false;
 }
 
-bool YalnNode::attachDrawable(std::unique_ptr<YalnDrawable> drawable)
+bool YalnNode::attachDrawable(std::shared_ptr<YalnDrawable> drawable)
 {
     if (drawable == nullptr)
     {
@@ -94,15 +94,15 @@ bool YalnNode::detachDrawable(size_t index)
     return true;
 }
 
-YalnNode* YalnNode::find(const std::string& name)
+std::shared_ptr<YalnNode> YalnNode::find(const std::string& name)
 {
     if (m_name == name)
     {
-        return this;
+        return shared_from_this();
     }
     for (const auto& child : m_children)
     {
-        if (YalnNode* found = child->find(name))
+        if (auto found = child->find(name))
         {
             return found;
         }
@@ -147,7 +147,7 @@ void YalnNode::collectInstances(std::vector<YalnDrawableInstance>& out) const
     {
         if (drawable->visible() && drawable->mesh() != nullptr)
         {
-            out.push_back({ drawable.get(), m_worldMatrix * drawable->localMatrix() });
+            out.push_back({ drawable, m_worldMatrix * drawable->localMatrix() });
         }
     }
     for (const auto& child : m_children)
@@ -233,7 +233,7 @@ void YalnSwitchNode::collectInstances(std::vector<YalnDrawableInstance>& out) co
     {
         if (drawable->visible() && drawable->mesh() != nullptr)
         {
-            out.push_back({ drawable.get(), m_worldMatrix * drawable->localMatrix() });
+            out.push_back({ drawable, m_worldMatrix * drawable->localMatrix() });
         }
     }
 

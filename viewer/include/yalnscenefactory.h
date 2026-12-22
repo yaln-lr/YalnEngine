@@ -20,8 +20,8 @@
 // ============================================================================
 struct YalnSceneAsset
 {
-    std::unique_ptr<YalnNode>                 root;
-    std::vector<std::unique_ptr<YalnLight>>   lights;
+    std::shared_ptr<YalnNode>                 root;
+    std::vector<std::shared_ptr<YalnLight>>   lights;
 
     bool empty() const { return root == nullptr; }
 };

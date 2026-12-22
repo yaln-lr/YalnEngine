@@ -107,8 +107,8 @@ void YalnRenderWorld::buildFrame(const IYalnScene& scene, YalnCamera* camera)
 
     for (const YalnDrawableInstance& instance : instances)
     {
-        const YalnDrawable* drawable = instance.drawable;
-        if (drawable == nullptr)
+        const auto& drawable = instance.drawable;
+        if (!drawable)
         {
             continue;
         }

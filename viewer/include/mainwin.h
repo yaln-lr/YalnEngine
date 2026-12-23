@@ -46,6 +46,7 @@ private slots:
     void onToggleSplit(bool enabled);
     void onSplitMoved(float ratio);
     void onSplitModeChanged();
+    void onAxisGizmoCornerChanged(QAction* action);
     void onConfigureSun();
     void onAbout();
     void onQuit();
@@ -79,6 +80,10 @@ private:
     YalnSplitHandle* m_splitHandle = nullptr;
     bool             m_splitEnabled = false;
     float            m_splitRatio = 0.5f;
+
+
+    // ---- 坐标轴指示器（渲染器内绘制，仅需记住菜单组）----
+    QActionGroup*     m_axisCornerGroup = nullptr;
 
     std::unique_ptr<YalnRenderModeController> m_modeController;
 

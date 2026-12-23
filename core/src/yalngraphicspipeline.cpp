@@ -163,7 +163,9 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
         VK_FALSE, VK_FALSE,
         {}, {},
         0.0f, 1.0f);
-    const bool useDepth = m_config.depthTest || m_config.depthWrite;
+    // 深度附件存在时即使不测试也要给出有效状态结构：renderPass 带深度附件
+    // 时 Vulkan 要求 pDepthStencilState 非空（VUID-renderPass-09028）。
+    // disabled 状态（test/write=false）对无深度附件的 renderPass 同样合法。
 
     // ---- 管线布局：描述符集（可空）+ 推常量（可空）----
     std::vector<vk::DescriptorSetLayout> setLayouts;
@@ -194,7 +196,7 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
         &viewportState,
         &rasterizer,
         &multisampling,
-        useDepth ? &depthStencil : nullptr,
+        &depthStencil,
         &colorBlending,
         &dynamicStateInfo,
         *m_pipelineLayout,

@@ -61,9 +61,19 @@ if(GLSLC_EXECUTABLE)
         COMMAND ${GLSLC_EXECUTABLE} ${SHADER_DIR}/vertex_pcn.frag -o ${SPV_DIR}/vertex_pcn.frag.spv
         DEPENDS ${SHADER_DIR}/vertex_pcn.frag COMMENT "Compiling PCN fragment shader")
 
+    # 视角角落坐标轴指示器（gizmo，YalnForwardFramePipeline 懒初始化加载）
+    add_custom_command(OUTPUT ${SPV_DIR}/gizmo.vert.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${STAGE_VERT} ${SHADER_DIR}/gizmo.vert -o ${SPV_DIR}/gizmo.vert.spv
+        DEPENDS ${SHADER_DIR}/gizmo.vert COMMENT "Compiling gizmo vertex shader")
+
+    add_custom_command(OUTPUT ${SPV_DIR}/gizmo.frag.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${STAGE_FRAG} ${SHADER_DIR}/gizmo.frag -o ${SPV_DIR}/gizmo.frag.spv
+        DEPENDS ${SHADER_DIR}/gizmo.frag COMMENT "Compiling gizmo fragment shader")
+
     add_custom_target(compile_shaders ALL
         DEPENDS ${SPV_DIR}/shader.vert.spv ${SPV_DIR}/shader.frag.spv ${SPV_DIR}/white.frag.spv
-                ${SPV_DIR}/vertex_pcn.vert.spv ${SPV_DIR}/vertex_pcn.frag.spv)
+                ${SPV_DIR}/vertex_pcn.vert.spv ${SPV_DIR}/vertex_pcn.frag.spv
+                ${SPV_DIR}/gizmo.vert.spv ${SPV_DIR}/gizmo.frag.spv)
         
 else()
     message(WARNING "glslc not found, shader compilation skipped")

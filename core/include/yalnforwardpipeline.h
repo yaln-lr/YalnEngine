@@ -6,8 +6,13 @@
 #include <optional>
 #include <vector>
 
+#include <vulkan/vulkan.hpp>
+#include <vulkan/vulkan_raii.hpp>
+
 #include "global_type.h"
 #include "yalnframe.h"
+#include "yalngraphicspipeline.h"
+#include "yalnshaderprogram.h"
 
 // ============================================================================
 //  YalnSplitConfig —— 分屏对比渲染配置
@@ -65,11 +70,27 @@ public:
     const YalnSplitConfig* splitConfig() const { return m_split.has_value() ? &*m_split : nullptr; }
 
 private:
+    // 角落坐标轴 gizmo 的 Vulkan 资源（懒初始化：首次绘制时按 renderPass 创建）
+    struct GizmoResources {
+        std::unique_ptr<YalnSpirvShaderProgram> shader;
+        std::unique_ptr<YalnGraphicsPipeline>   pipeline;
+        vk::raii::Buffer   vertexBuffer{ nullptr };
+        vk::raii::DeviceMemory vertexMemory{ nullptr };
+        bool ready = false;
+        bool init(const IYalnDevice& device,
+                  const vk::raii::RenderPass& renderPass,
+                  vk::SampleCountFlagBits samples);
+        void destroy();
+        ~GizmoResources() { destroy(); }
+    };
+    bool recordGizmo(const YalnFrameContext& context);
+
     std::vector<std::unique_ptr<IYalnFramePass>> m_passes;
     const IYalnDevice*    m_device = nullptr;
     const IYalnSwapChain* m_swapChain = nullptr;
 
     std::optional<YalnSplitConfig> m_split;
+    GizmoResources m_gizmo;
 };
 
 #endif // YALN_FORWARD_PIPELINE_H

@@ -51,7 +51,9 @@ YalnEngine/
 │   ├── shader.frag             # 片段着色器（Blinn-Phong 光照，GLSL）
 │   ├── white.frag              # 白膜片元着色器（忽略顶点色，GLSL）
 │   ├── vertex_pcn.vert         # PCN 演示顶点着色器（位置+颜色+法线）
-│   └── vertex_pcn.frag         # PCN 演示片元着色器（法线 Blinn-Phong）
+│   ├── vertex_pcn.frag         # PCN 演示片元着色器（法线 Blinn-Phong）
+│   ├── gizmo.vert              # 视角角落坐标轴指示器顶点着色器（视图旋转投影 + push constant）
+│   └── gizmo.frag              # 角落坐标轴指示器片元着色器（纯色输出）
 ├── docs/                       # 设计文档
 │   ├── 渲染管线接口使用说明.md   # 帧策略/Pass/材质/管线扩展点
 │   ├── 架构重构说明.md          # 场景/渲染世界/资源聚合分层与死代码清理
@@ -135,6 +137,8 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | `…` → `网格渲染` | 保留原颜色，全部物体改用线框 PSO |
 | `…` → `白膜+网格` | 白膜之上叠加一层青绿线框 |
 | `…` → `正常+网格` | 原色填充之上叠加一层线框 |
+| `View` → `坐标轴指示器` → `左上角/右上角/左下角/右下角` | 视角角落 XYZ 坐标轴方向指示器的显示位置（互斥单选，默认右上角，下一帧生效） |
+| `…` → `隐藏` | 关闭坐标轴指示器 |
 
 切换只改 drawable 的主材质句柄与叠加材质列表，不重建 GPU 资源，任意时刻可切、下一帧生效；线框 PSO 带深度偏移并关闭深度写入，避免与实体共面 z-fighting（详见 `docs/Viewer渲染模式与MainWindow重构.md`）。
 
@@ -202,6 +206,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **模型加载**: 可扩展加载器架构（`IYalnModelLoader` 抽象基类 + `YalnModelManager` 注册表，新增格式只需实现虚函数并注册一次），内置 Wavefront OBJ（vendored rapidobj）；多材质拆分子网格、同张贴图只上传一次、按包围盒自动取景并同步 near/far（详见 `docs/模型加载系统架构设计.md`）
 - **视锥剔除**: `YalnRenderWorld::buildFrame()` 按相机视锥对实例包围盒做 AABB 测试并跳过不可见项（可运行时开关，`view.drawStats()` 输出可见/剔除/实例数，无包围盒的实例保守保留；详见 `core/include/yalnfrustum.h`）
 - **分屏对比渲染**: 同一场景左右两半分别用不同渲染模式绘制，视口内竖线可拖动调比例，右侧属性面板设置每侧模式（详见 `docs/分屏对比渲染实现方案.md`）
+- **角落坐标轴指示器**: 视图角落常驻 XYZ 方向指示器（X 红 / Y 绿 / Z 蓝，负半轴变暗），随相机视图矩阵实时旋转；独立管线在主渲染 Pass 末尾绘制、无深度测试不受场景遮挡、恢复全屏 scissor 不受分屏裁切，懒初始化且可热更新角落位置（`view.setAxisGizmo()`，`YalnRendererConfig::axisGizmo` 设 `None` 可关闭）
 - **共享所有权场景图**: 节点 / 绘制项 / 光源由 `shared_ptr` 持有、父节点弱回指（`weak_ptr`）避免引用环，绘制实例与渲染模式控制器不再保存悬空裸指针；`view.scene()` 返回 `shared_ptr<IYalnScene>`
 
 ## 核心 API

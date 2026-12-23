@@ -146,6 +146,21 @@ struct YALN_CORE_EXPORT YalnPipelineConfig {
     static YalnPipelineConfig makeDefault();
 };
 
+// 视图角落的 XYZ 坐标轴方向指示器配置
+enum class YalnAxisGizmoCorner {
+    None,        // 隐藏
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+};
+
+struct YALN_CORE_EXPORT YalnAxisGizmoConfig {
+    YalnAxisGizmoCorner corner = YalnAxisGizmoCorner::TopRight;
+    float               sizePx = 96.0f;   // 角落方块尺寸（像素）
+    float               axisLenNdc = 0.55f; // 轴长（相对角落半宽）
+};
+
 // ---- 渲染器配置 ----
 // 约束：maxFramesInFlight ∈ [1, 交换链图像数量]；uniformBinding 须存在于管线描述符绑定
 struct YALN_CORE_EXPORT YalnRendererConfig {
@@ -155,6 +170,8 @@ struct YALN_CORE_EXPORT YalnRendererConfig {
     uint32_t samplerArrayBinding = 1;
     // 清除色（渲染窗口背景）：天空蓝——空场景与已加载场景共用同一片"天空"
     std::array<float, 4> clearColor = { 0.53f, 0.78f, 0.92f, 1.0f };
+    // 角落坐标轴指示器（None 关闭；运行期可热更新）
+    YalnAxisGizmoConfig axisGizmo;
 
     static YalnRendererConfig makeDefault() { return {}; }
 };
@@ -519,6 +536,9 @@ public:
 
     virtual const YalnRendererConfig& config() const = 0;
     virtual bool isValid() const = 0;
+
+    // 运行期更新角落坐标轴指示器配置（默认空实现，兼容不支持的实现）
+    virtual void setAxisGizmo(const YalnAxisGizmoConfig& /*cfg*/) {}
 
     // ---- 纹理扩展点：创建 GPU 纹理（槽位模型，详见 docs/纹理材质系统设计说明.md）----
     // 槽位已满或参数非法返回无效句柄；纹理随渲染器生命周期管理。

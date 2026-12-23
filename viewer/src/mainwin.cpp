@@ -149,6 +149,31 @@ void YalnMainWin::buildUi()
     splitAction->setShortcut(QKeySequence("C"));
     splitAction->setObjectName("splitAction");
 
+    // 坐标轴指示器：选择显示在视图的哪个角落（或隐藏）
+    QMenu* axisMenu = viewMenu->addMenu(QString::fromUtf8("坐标轴指示器(&A)"));
+    m_axisCornerGroup = new QActionGroup(this);
+    m_axisCornerGroup->setExclusive(true);
+    struct CornerEntry { YalnAxisGizmoCorner corner; const char* label; };
+    const CornerEntry corners[] = {
+        { YalnAxisGizmoCorner::TopLeft,     "左上角" },
+        { YalnAxisGizmoCorner::TopRight,    "右上角" },
+        { YalnAxisGizmoCorner::BottomLeft,  "左下角" },
+        { YalnAxisGizmoCorner::BottomRight, "右下角" },
+    };
+    for (const CornerEntry& entry : corners)
+    {
+        QAction* action = axisMenu->addAction(QString::fromUtf8(entry.label));
+        action->setCheckable(true);
+        action->setChecked(entry.corner == YalnAxisGizmoCorner::TopRight);  // 默认右上角
+        action->setData(static_cast<int>(entry.corner));
+        m_axisCornerGroup->addAction(action);
+    }
+    axisMenu->addSeparator();
+    QAction* hideAxisAction = axisMenu->addAction(QString::fromUtf8("隐藏"));
+    hideAxisAction->setCheckable(true);
+    hideAxisAction->setData(-1);
+    m_axisCornerGroup->addAction(hideAxisAction);
+
     // ---- 场景菜单 ----
     QMenu* sceneMenu = menuBar->addMenu(QString::fromUtf8("场景(&S)"));
     QAction* loadAction = sceneMenu->addAction(QString::fromUtf8("加载村庄场景"));
@@ -251,6 +276,8 @@ void YalnMainWin::connectSignals()
     connect(sunPeriodAction, &QAction::triggered, this, &YalnMainWin::onConfigureSun);
     connect(m_modeGroup, &QActionGroup::triggered,
             this, &YalnMainWin::onRenderModeTriggered);
+    connect(m_axisCornerGroup, &QActionGroup::triggered,
+            this, &YalnMainWin::onAxisGizmoCornerChanged);
 
     // ---- 分屏对比 ----
     QAction* splitAction = findChild<QAction*>("splitAction");
@@ -823,6 +850,20 @@ void YalnMainWin::layoutSplitHandle()
                   - m_splitHandle->width() / 2;
     m_splitHandle->setGeometry(x, host.y(), m_splitHandle->width(), host.height());
     m_splitHandle->raise();
+}
+
+void YalnMainWin::onAxisGizmoCornerChanged(QAction* action)
+{
+    if (action == nullptr || m_viewer == nullptr)
+    {
+        return;
+    }
+    YalnAxisGizmoConfig cfg;
+    const int corner = action->data().toInt();
+    cfg.corner = corner < 0
+        ? YalnAxisGizmoCorner::None
+        : static_cast<YalnAxisGizmoCorner>(corner);
+    m_viewer->setAxisGizmo(cfg);
 }
 
 void YalnMainWin::resizeEvent(QResizeEvent* event)

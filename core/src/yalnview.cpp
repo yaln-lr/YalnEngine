@@ -452,3 +452,12 @@ void YalnView::setCamera(YalnCameraPtr camera)
 {
     m_camera_ptr = std::move(camera);
 }
+
+void YalnView::setAxisGizmo(const YalnAxisGizmoConfig& config)
+{
+    m_rendererConfig.axisGizmo = config;
+    if (m_initialized && m_renderer)
+    {
+        m_renderer->setAxisGizmo(config);
+    }
+}

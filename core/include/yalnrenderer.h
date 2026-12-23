@@ -66,6 +66,9 @@ public:
     const YalnRendererConfig& config() const override { return m_config; }
     bool isValid() const override { return m_initialized; }
 
+    // 运行期更新角落坐标轴指示器配置（下一帧生效）
+    void setAxisGizmo(const YalnAxisGizmoConfig& cfg) { m_config.axisGizmo = cfg; }
+
     // ---- 帧级策略与资源库 ----
     // setFramePipeline 可在 initialize 前保存，也可在 initialize 后热替换。
     bool setFramePipeline(std::unique_ptr<IYalnFramePipeline>&& pipeline) override;

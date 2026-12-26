@@ -69,6 +69,22 @@ glm::mat4 YalnShadowConfig::computeLightSpaceMatrix(const YalnGPULight& light,
     return proj * view;
 }
 
+void YalnShadowConfig::fitToBounds(const glm::vec3& minB, const glm::vec3& maxB,
+                                   YalnShadowConfig& config, float margin)
+{
+    // 用包围球半径作正交半宽：无论方向光从哪个角度照来，整个场景的投影
+    // 都不会超出 [-extent, extent]，从而完整落在阴影贴图 UV [0,1] 内。
+    const glm::vec3 center = (minB + maxB) * 0.5f;
+    const float radius = glm::length(maxB - minB) * 0.5f;
+    config.focusCenter = center;
+    config.orthoExtent = std::max(1.0f, radius * std::max(1.0f, margin));
+
+    // 正交深度范围 far = distance + 2*extent = 4.5*extent，随尺度线性增长；
+    // 采样侧常量深度偏置按同样比例缩放，避免大场景下出现 shadow acne。
+    const float scale = config.orthoExtent / 30.0f;
+    config.normalBias = 0.02f * scale;
+}
+
 vk::Format YalnShadowMap::findDepthFormat(const IYalnDevice& device)
 {
     for (const vk::Format format : kShadowDepthFormats)

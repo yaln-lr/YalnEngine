@@ -404,7 +404,7 @@ void YalnMainWin::onConfigureSun()
 
     if (!sunNode)
     {
-        showStatus(QString::fromUtf8("当前场景没有太阳平行光节点（加载村庄场景可查看）"));
+        showStatus(QString::fromUtf8("当前场景没有太阳平行光节点"));
         return;
     }
 
@@ -584,6 +584,60 @@ void YalnMainWin::onLoadModel()
     loadModelFile(fileName);
 }
 
+void YalnMainWin::setupPersistentLighting()
+{
+    // 常驻灯光挂在场景主 root 上，独立于模型场景 root：
+    // 加载/切换任意模型都只替换模型子根，太阳灯与环境光始终保留，
+    // 因此阴影与太阳图标对任何模型都可用。
+    auto* scene = m_viewer->scene().get();
+
+    auto ambient = std::make_shared<YalnAmbientLight>();
+    ambient->setColor(glm::vec3(0.58f, 0.65f, 0.78f));
+    ambient->setIntensity(0.55f);
+    scene->addLight(std::move(ambient));
+
+    // 太阳平行光：YalnSunLightNode 自带周期旋转，默认 60 秒/圈，绕 Y 轴
+    auto sun = std::make_shared<YalnSunLightNode>("sun.orbit");
+    sun->setPeriod(60.0f);
+    sun->setSunColor(glm::vec3(1.00f, 0.96f, 0.88f));
+    sun->setSunIntensity(0.9f);
+    scene->root()->addChild(std::move(sun));
+}
+
+void YalnMainWin::attachAssetLights(const std::vector<std::shared_ptr<YalnLight>>& lights)
+{
+    // 资产附带的局部灯挂到模型场景 root 下，随模型一起切换；
+    // 过滤掉方向光与环境光，避免与常驻太阳灯形成双方向光导致阴影光源歧义。
+    auto modelRoot = m_viewer->scene()->modelRoot();
+    if (!modelRoot)
+    {
+        return;
+    }
+    std::uint32_t seq = 0;
+    for (const auto& light : lights)
+    {
+        if (!light || light->type() == YalnLightType::Directional ||
+            light->type() == YalnLightType::Ambient)
+        {
+            continue;
+        }
+        modelRoot->addChild(std::make_shared<YalnLightNode>(
+            light, "__asset_light_" + std::to_string(seq++)));
+    }
+}
+
+void YalnMainWin::fitShadowToScene()
+{
+    // 阴影正交范围必须覆盖当前模型：村庄跨度 ~10 单位，而导入的城市模型
+    // 可达数百单位；固定 orthoExtent=30 会让大模型的绝大部分落在阴影图之外。
+    glm::vec3 bMin, bMax;
+    if (m_viewer->scene()->worldBounds(bMin, bMax))
+    {
+        YalnShadowConfig::fitToBounds(bMin, bMax, m_shadowConfig);
+        m_viewer->setShadowConfig(m_shadowConfig);
+    }
+}
+
 void YalnMainWin::loadModelFile(const QString& fileName)
 {
     if (!m_viewer->isInitialized())
@@ -606,8 +660,8 @@ void YalnMainWin::loadModelFile(const QString& fileName)
                    .arg(QString::fromStdString(modelPath.filename().string())));
     QApplication::processEvents();
 
-    // 清场景 + 网格库（顺序同 onLoadVillage：先清场景树，再释放 CPU 网格）
-    m_viewer->clearScene();
+    // 只清模型场景子根 + 网格库，保留主 root 上的太阳灯等常驻节点
+    m_viewer->clearModelScene();
     YalnMeshLibrary* meshes = m_viewer->meshLibrary();
     if (meshes == nullptr)
     {
@@ -650,17 +704,15 @@ void YalnMainWin::loadModelFile(const QString& fileName)
         }
     }
 
-    m_viewer->scene()->setRoot(std::move(asset.root));
-    for (auto& light : asset.lights)
-    {
-        m_viewer->scene()->addLight(std::move(light));
-    }
+    m_viewer->scene()->setModelRoot(std::move(asset.root));
+    attachAssetLights(asset.lights);
 
     if (!m_viewer->rebuildScene())
     {
         showStatus(QString::fromUtf8("模型 GPU 缓冲构建失败"));
         return;
     }
+    fitShadowToScene();
 
     if (m_modeController)
     {
@@ -682,9 +734,9 @@ void YalnMainWin::onLoadVillage()
         return;
     }
 
-    // 重置场景（waitIdle + 释放旧 GPU 缓冲）；随后清空网格库——
-    // 此刻旧场景树已销毁，不存在仍引用旧网格的绘制项。
-    m_viewer->clearScene();
+    // 只清模型场景（waitIdle + 释放旧 GPU 缓冲），保留主 root 常驻灯光；
+    // 随后清空网格库——此刻旧模型树已销毁，不存在仍引用旧网格的绘制项。
+    m_viewer->clearModelScene();
 
     YalnMeshLibrary* meshes = m_viewer->meshLibrary();
     if (meshes == nullptr)
@@ -702,17 +754,15 @@ void YalnMainWin::onLoadVillage()
         return;
     }
 
-    m_viewer->scene()->setRoot(std::move(asset.root));
-    for (auto& light : asset.lights)
-    {
-        m_viewer->scene()->addLight(std::move(light));
-    }
+    m_viewer->scene()->setModelRoot(std::move(asset.root));
+    attachAssetLights(asset.lights);
 
     if (!m_viewer->rebuildScene())
     {
         showStatus(QString::fromUtf8("场景 GPU 缓冲构建失败"));
         return;
     }
+    fitShadowToScene();
 
     // 模式控制器重新采集 drawable 与原始材质
     if (m_modeController)
@@ -982,7 +1032,7 @@ void YalnMainWin::onDemoVertexPcn()
     auto drawable = std::make_shared<YalnMeshDrawable>(*m_viewer->meshLibrary(), pcnMesh);
     drawable->setMaterial(material);
     leaf->attachDrawable(std::move(drawable));
-    m_viewer->scene()->root()->addChild(std::move(leaf));
+    m_viewer->scene()->modelRoot()->addChild(std::move(leaf));
 
     // 6. 上传网格 GPU 缓冲（rebuildScene 内部会先等待设备空闲）
     if (!m_viewer->rebuildScene())
@@ -1041,6 +1091,9 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
                               + QString::fromStdString(m_viewer->lastError()));
         return false;
     }
+
+    // ---- 常驻主 root 灯光（太阳灯 + 环境光），先于任何模型加载建立 ----
+    setupPersistentLighting();
 
     // ---- 相机 ----
     const float aspect = 1280.0f / 800.0f;

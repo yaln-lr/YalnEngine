@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <utility>
@@ -14,17 +15,22 @@
 namespace
 {
 // 与 gizmo.vert 的 push_constant 块严格对应
-// （std140：mat3 占 3*vec4=48B + vec4 corner 16B + vec4 width 16B = 80B）
+// （std140：mat3 48B + vec4 corner 16B + vec4 width 16B + vec4 sun 16B + vec4 sunTint 16B = 112B）
 struct GizmoPush
 {
-    float rot[12];    // 3 列 vec4（每列 xyz = 旋转矩阵列，w 填 0）
-    float corner[4];  // xy = 中心 NDC，zw = 轴长 NDC（x/y 分别）
-    float width[4];   // xy = 半宽 NDC（x/y 分别），zw 保留
+    float rot[12];     // 3 列 vec4（每列 xyz = 旋转矩阵列，w 填 0）
+    float corner[4];   // xy = 中心 NDC，zw = 轴长 NDC（x/y 分别）
+    float width[4];    // xy = 半宽 NDC（x/y 分别），zw 保留
+    float sun[4];      // xy = 太阳图标中心 NDC，zw = 图标半径 NDC（x/y 分别）
+    float sunTint[4];  // rgb = 太阳色调×亮度，w 保留
 };
-static_assert(sizeof(GizmoPush) == 80, "GizmoPush 必须与 shader 的 push_constant 一致");
+static_assert(sizeof(GizmoPush) == 112, "GizmoPush 必须与 shader 的 push_constant 一致");
 
-// 6 个矩形条（3 轴 × 正/负半轴），每条 2 三角形 = 6 顶点；
-// 每顶点 8 float：aAxis(3) + aColor(3) + aParam(2: 沿轴 0/1, 横向 -1/+1)
+// 顶点数：坐标轴 6 矩形条 × 6 = 36；太阳图标 = 圆盘 12 三角形(36) + 8 光芒矩形(48) = 84
+constexpr uint32_t kGizmoAxisVertices = 36;
+constexpr uint32_t kGizmoSunVertices  = 84;
+
+// 每顶点 9 float：aAxis(3) + aColor(3) + aParam(2) + aKind(1)
 std::vector<float> makeGizmoVertices()
 {
     const std::array<glm::vec3, 3> axes = {
@@ -42,7 +48,16 @@ std::vector<float> makeGizmoVertices()
         { 0.0f, -1.0f }, { 1.0f,  1.0f }, { 0.0f,  1.0f },
     };
     std::vector<float> v;
-    v.reserve(6 * 6 * 8);
+    v.reserve((kGizmoAxisVertices + kGizmoSunVertices) * 9);
+    const auto pushVertex = [&](const glm::vec3& axis, const glm::vec3& col,
+                                float p0, float p1, float kind)
+    {
+        v.push_back(axis.x); v.push_back(axis.y); v.push_back(axis.z);
+        v.push_back(col.r);  v.push_back(col.g);  v.push_back(col.b);
+        v.push_back(p0);     v.push_back(p1);     v.push_back(kind);
+    };
+
+    // ---- 坐标轴矩形条（aKind = 0）----
     for (int a = 0; a < 3; ++a)
     {
         for (int sign : { 1, -1 })
@@ -51,10 +66,42 @@ std::vector<float> makeGizmoVertices()
             const glm::vec3 col = colors[a] * (sign > 0 ? 1.0f : 0.45f);
             for (const auto& q : quad)
             {
-                v.push_back(dir.x); v.push_back(dir.y); v.push_back(dir.z);
-                v.push_back(col.r); v.push_back(col.g); v.push_back(col.b);
-                v.push_back(q[0]);  v.push_back(q[1]);
+                pushVertex(dir, col, q[0], q[1], 0.0f);
             }
+        }
+    }
+
+    // ---- 太阳图标（aKind = 1）：单位圆空间，由 uSun 缩放到屏幕 ----
+    const glm::vec3 zeroAxis(0.0f);
+    const glm::vec3 discCol(1.00f, 0.98f, 0.90f);   // 圆盘：近白，乘色调后为暖黄
+    const glm::vec3 rayCol (1.00f, 0.88f, 0.55f);   // 光芒：略偏橙
+    constexpr int kDiscSegments = 12;
+    const float discR = 0.44f;
+    for (int i = 0; i < kDiscSegments; ++i)
+    {
+        const float a0 = 2.0f * glm::pi<float>() * i / kDiscSegments;
+        const float a1 = 2.0f * glm::pi<float>() * (i + 1) / kDiscSegments;
+        pushVertex(zeroAxis, discCol, 0.0f, 0.0f, 1.0f);
+        pushVertex(zeroAxis, discCol, discR * std::cos(a0), discR * std::sin(a0), 1.0f);
+        pushVertex(zeroAxis, discCol, discR * std::cos(a1), discR * std::sin(a1), 1.0f);
+    }
+    constexpr int kRayCount = 8;
+    const float rayInner = 0.64f, rayOuter = 1.00f, rayHalfW = 0.085f;
+    for (int i = 0; i < kRayCount; ++i)
+    {
+        const float th = glm::half_pi<float>() * i * 0.5f;   // 每 45° 一条
+        const glm::vec2 d(std::cos(th), std::sin(th));
+        const glm::vec2 perp(-d.y, d.x);
+        const glm::vec2 q[4] = {
+            d * rayInner - perp * rayHalfW,
+            d * rayOuter - perp * rayHalfW,
+            d * rayOuter + perp * rayHalfW,
+            d * rayInner + perp * rayHalfW,
+        };
+        const int idx[6] = { 0, 1, 2, 0, 2, 3 };
+        for (int k : idx)
+        {
+            pushVertex(zeroAxis, rayCol, q[k].x, q[k].y, 1.0f);
         }
     }
     return v;
@@ -299,12 +346,13 @@ bool YalnForwardFramePipeline::GizmoResources::init(const IYalnDevice& device,
     cfg.descriptorBindings.clear();
 
     cfg.vertexBindings = {
-        vk::VertexInputBindingDescription(0, 8 * sizeof(float), vk::VertexInputRate::eVertex)
+        vk::VertexInputBindingDescription(0, 9 * sizeof(float), vk::VertexInputRate::eVertex)
     };
     cfg.vertexAttributes = {
         vk::VertexInputAttributeDescription(0, 0, vk::Format::eR32G32B32Sfloat, 0),
         vk::VertexInputAttributeDescription(1, 0, vk::Format::eR32G32B32Sfloat, 3 * sizeof(float)),
         vk::VertexInputAttributeDescription(2, 0, vk::Format::eR32G32Sfloat,    6 * sizeof(float)),
+        vk::VertexInputAttributeDescription(3, 0, vk::Format::eR32Sfloat,       8 * sizeof(float)),
     };
 
     pipeline = std::make_unique<YalnGraphicsPipeline>();
@@ -415,6 +463,39 @@ bool YalnForwardFramePipeline::recordGizmo(const YalnFrameContext& context)
     push.width[0] = widthNdcX;
     push.width[1] = widthNdcY;
 
+    uint32_t vertexCount = kGizmoAxisVertices;
+    if (cfg.showSun && context.hasSun)
+    {
+        // 太阳方向（世界，指向光源）投影到相机屏幕平面，与轴条使用同一视图旋转与 y 翻转
+        const glm::vec3 camSun = viewRot * context.sunTowardLight;
+        glm::vec2 dirScreen(camSun.x, -camSun.y);
+        const float dirLen = glm::length(dirScreen);
+        // 太阳几乎与视线共线时投影方向不稳定，退化为正上方
+        dirScreen = dirLen > 1e-3f ? dirScreen / dirLen : glm::vec2(0.0f, -1.0f);
+
+        const float orbitPx = size * 0.46f;   // 轨道半径：位于轴端（0.34*size）之外
+        const float iconPx  = size * 0.11f;   // 图标半径：与轴端留有间隙且不越出视口
+        const float sunCx = cx + dirScreen.x * orbitPx;
+        const float sunCy = cy + dirScreen.y * orbitPx;
+
+        push.sun[0] = 2.0f * sunCx / extent.width - 1.0f;
+        push.sun[1] = 2.0f * sunCy / extent.height - 1.0f;
+        push.sun[2] = 2.0f * iconPx / extent.width;
+        push.sun[3] = 2.0f * iconPx / extent.height;
+
+        // 世界 Z-up：太阳在地平线以上偏暖黄，以下偏暗蓝（夜间仍能标识位置）
+        const float elevation = context.sunTowardLight.z;
+        const float day = glm::clamp((elevation + 0.12f) / 0.32f, 0.0f, 1.0f);
+        const glm::vec3 nightTint(0.30f, 0.40f, 0.65f);
+        const glm::vec3 dayTint  (1.00f, 0.84f, 0.34f);
+        const glm::vec3 tint = glm::mix(nightTint, dayTint, day);
+        push.sunTint[0] = tint.r;
+        push.sunTint[1] = tint.g;
+        push.sunTint[2] = tint.b;
+        push.sunTint[3] = 1.0f;
+        vertexCount += kGizmoSunVertices;
+    }
+
     // 分屏时 scissor 可能停在半屏，恢复全屏以保证角落不被裁切
     context.commandBuffer.setScissor(0, vk::Rect2D({ 0, 0 }, extent));
 
@@ -428,6 +509,6 @@ bool YalnForwardFramePipeline::recordGizmo(const YalnFrameContext& context)
 
     const vk::DeviceSize offsets[] = { 0 };
     context.commandBuffer.bindVertexBuffers(0, { *m_gizmo.vertexBuffer }, offsets);
-    context.commandBuffer.draw(36, 1, 0, 0);   // 6 矩形条 × 6 顶点 = 36 顶点
+    context.commandBuffer.draw(vertexCount, 1, 0, 0);
     return true;
 }

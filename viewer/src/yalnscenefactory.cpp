@@ -21,15 +21,6 @@ YalnMeshHandle addMesh(YalnMeshLibrary& library, Args&&... args)
     return library.add(std::make_unique<T>(std::forward<Args>(args)...));
 }
 
-template <typename T>
-T* addLight(YalnSceneAsset& asset)
-{
-    auto light = std::make_shared<T>();
-    T* ptr = light.get();
-    asset.lights.push_back(std::move(light));
-    return ptr;
-}
-
 // material 有效时为主材质贴上纹理材质（无效 = 默认白色兜底，走槽 0）
 }  // namespace
 
@@ -400,21 +391,9 @@ YalnSceneAsset YalnSceneFactory::createVillage(YalnMeshLibrary& meshes, const Ya
         root->addChild(std::move(rock));
     }
 
-    // ---- 灯光：全部挂到场景树节点下，随父节点世界变换 ----
+    // ---- 灯光：太阳平行光与环境光为常驻主 root 提供（见 mainwin 的
+    //      setupPersistentLighting），与具体模型无关；这里只放村庄特有的局部灯。
     {
-        // 环境光：挂根节点（兼容入口 addLight 等价于挂 YalnLightNode 到 root）
-        YalnAmbientLight* ambient = addLight<YalnAmbientLight>(asset);
-        ambient->setColor(glm::vec3(0.58f, 0.65f, 0.78f));
-        ambient->setIntensity(0.55f);
-
-        // 太阳平行光：YalnSunLightNode 自带周期旋转，默认 60 秒/圈，绕 Y 轴
-        // 模拟太阳从东到西东升西落；可 setPeriod(seconds) 调整一圈时长。
-        auto sun = std::make_shared<YalnSunLightNode>("sun.orbit");
-        sun->setPeriod(60.0f);
-        sun->setSunColor(glm::vec3(1.00f, 0.96f, 0.88f));
-        sun->setSunIntensity(0.9f);
-        root->addChild(std::move(sun));
-
         // 路灯点光源：作为 "lamps.light" 组节点的子节点，移动该组会带动两盏灯；
         // 这体现了"灯光可以是某个 node 的子节点"——灯光随父级变换自动移动。
         auto lampLights = std::make_shared<YalnGroupNode>("lamps.light");

@@ -645,6 +645,17 @@ void YalnRenderer::recordCommandBuffer(vk::CommandBuffer       commandBuffer,
         context.materials      = &m_resources.materials();
         context.shadow         = shadowState;
 
+        // 太阳图标方向独立于阴影开关：只要场景有平行光即可标识其位置
+        if (input.lights != nullptr)
+        {
+            const YalnGPULight* sun = YalnShadowConfig::findShadowLight(*input.lights);
+            if (sun != nullptr)
+            {
+                context.sunTowardLight = -glm::vec3(sun->direction);
+                context.hasSun = true;
+            }
+        }
+
         if (!m_descriptorSets.empty() && imageIndex < m_descriptorSets.size())
         {
             context.frameDescriptorSet = *m_descriptorSets[imageIndex];

@@ -164,6 +164,7 @@ struct YALN_CORE_EXPORT YalnAxisGizmoConfig {
     YalnAxisGizmoCorner corner = YalnAxisGizmoCorner::TopRight;
     float               sizePx = 96.0f;   // 角落方块尺寸（像素）
     float               axisLenNdc = 0.55f; // 轴长（相对角落半宽）
+    bool                showSun = true;   // 坐标轴外围是否显示当前太阳位置图标
 };
 
 // ---- 阴影配置（方向光阴影贴图；独立渲染目标，由帧级策略驱动）----
@@ -191,6 +192,12 @@ struct YALN_CORE_EXPORT YalnShadowConfig
     // 因此 lightSpaceMatrix * worldPos 的 xy*0.5+0.5 可直接作贴图 UV。
     static glm::mat4 computeLightSpaceMatrix(const YalnGPULight& light,
                                              const YalnShadowConfig& config);
+
+    // 根据场景世界包围盒自适应 focusCenter 与 orthoExtent：
+    // 用包围球半径（乘 margin 留余量）作为正交半宽，保证任意光线方向下
+    // 整个场景都落在阴影贴图覆盖范围内，避免大尺度模型影子丢失。
+    static void fitToBounds(const glm::vec3& minB, const glm::vec3& maxB,
+                            YalnShadowConfig& config, float margin = 1.15f);
 };
 
 // ---- 渲染器配置 ----
@@ -509,12 +516,26 @@ public:
     virtual void setRoot(std::shared_ptr<YalnNode> root) = 0;
     virtual std::shared_ptr<YalnNode> root() = 0;
 
+    // 模型场景子根：它是 root() 的子节点，承载具体模型/场景树。
+    // 加载模型时只替换该子根，root() 上的常驻节点（如太阳灯）不受影响。
+    // 默认实现退化为整树操作，保持既有 IYalnScene 实现兼容。
+    virtual void setModelRoot(std::shared_ptr<YalnNode> root)
+    {
+        if (root) { setRoot(std::move(root)); }
+    }
+    virtual std::shared_ptr<YalnNode> modelRoot() { return root(); }
+    virtual void clearModel() { clear(); }
+
     // 每帧调用：重算世界矩阵 + 收集可绘制实例。
     // cameraPosition 供公告板等行为节点使用。
     virtual void update(const glm::vec3& cameraPosition = glm::vec3(0.0f)) = 0;
 
     // update() 之后有效；YalnRenderWorld 据此生成绘制项
     virtual const std::vector<YalnDrawableInstance>& instances() const = 0;
+
+    // 整棵场景树的世界空间包围盒（update() 后有效）；
+    // 返回 false 表示场景没有可提供包围盒的网格。供阴影正交范围等自适应使用。
+    virtual bool worldBounds(glm::vec3& /*minB*/, glm::vec3& /*maxB*/) const { return false; }
 
     // ---- 灯光 ----
     // 场景级光源（Ambient/Directional/Point/Spot），场景共享所有权；

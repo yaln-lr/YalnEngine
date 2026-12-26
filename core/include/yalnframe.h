@@ -71,6 +71,12 @@ struct YALN_CORE_EXPORT YalnFrameContext
 
     // 本帧阴影状态（光空间矩阵由渲染器统一计算并已写入 UBO）
     YalnShadowFrameState shadow;
+
+    // 本帧太阳信息：指向太阳的世界方向（单位向量，= -方向光传播方向）；
+    // hasSun=false 表示场景中没有平行光，叠加层据此隐藏太阳图标。
+    // 独立阴影开关存在：即使关闭阴影，太阳图标仍能标识当前光源位置。
+    glm::vec3 sunTowardLight{ 0.0f, 0.0f, 1.0f };
+    bool      hasSun = false;
 };
 
 // 一个逻辑 Pass。默认 Forward 的 Opaque Pass 是它的一个实现。

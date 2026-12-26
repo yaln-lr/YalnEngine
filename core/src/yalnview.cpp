@@ -432,6 +432,17 @@ void YalnView::clearScene()
     m_renderWorld.clear();
 }
 
+void YalnView::clearModelScene()
+{
+    if (!m_initialized)
+    {
+        return;
+    }
+    m_device->waitIdle();
+    m_scene->clearModel();
+    m_renderWorld.clear();
+}
+
 bool YalnView::rebuildScene()
 {
     if (!m_initialized)

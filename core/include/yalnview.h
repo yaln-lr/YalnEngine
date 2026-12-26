@@ -79,8 +79,12 @@ public:
     void          setCamera(YalnCameraPtr camera);
     YalnCameraPtr camera() const { return m_camera_ptr; }
 
-    // 清空场景（等待设备空闲后重置场景树，绘制项/GPU 缓冲一并释放）
+    // 清空场景（等待设备空闲后重置整个场景树，绘制项/GPU 缓冲一并释放）
     void clearScene();
+
+    // 只清空模型场景子根（保留主 root 上的太阳灯等常驻节点），
+    // 并同步释放模型绘制项的 GPU 缓冲；切换模型时用此方法而非 clearScene。
+    void clearModelScene();
 
     // 手动重建场景 GPU 缓冲（直接操作场景树后调用）
     bool rebuildScene();

@@ -67,6 +67,9 @@ private:
     void ensureVillageMaterials();     // 首次加载时创建村庄纹理/材质（幂等）
     void registerModelLoaders();       // 注册支持的模型加载器（OBJ 等）
     void loadModelFile(const QString& filePath);  // 加载指定模型文件（菜单/命令行共用）
+    void setupPersistentLighting();    // 在常驻主 root 上创建太阳灯与环境光（只调一次）
+    void attachAssetLights(const std::vector<std::shared_ptr<YalnLight>>& lights);
+    void fitShadowToScene();           // 按当前场景包围盒自适应阴影正交范围
     void showStatus(const QString& text);
 
 private:

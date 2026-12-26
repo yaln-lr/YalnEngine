@@ -461,3 +461,12 @@ void YalnView::setAxisGizmo(const YalnAxisGizmoConfig& config)
         m_renderer->setAxisGizmo(config);
     }
 }
+
+void YalnView::setShadowConfig(const YalnShadowConfig& config)
+{
+    m_rendererConfig.shadow = config;
+    if (m_initialized && m_renderer)
+    {
+        m_renderer->setShadowConfig(config);
+    }
+}

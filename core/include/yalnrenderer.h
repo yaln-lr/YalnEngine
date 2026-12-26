@@ -19,13 +19,15 @@ constexpr uint32_t YALN_MAX_FRAMES_IN_FLIGHT = 2;
 // 动态光源（平行/点/聚光）数量上限；环境光走独立通道不受此限
 inline constexpr uint32_t YALN_MAX_LIGHTS = 8;
 
-// 每帧的 uniform 数据（std140，与 shader.vert/frag 的 UniformBufferObject 一一对应）
+// 每帧的 uniform 数据（std140，与 shader.vert/frag/shadow.vert 的 UniformBufferObject 一一对应）
 struct YALN_CORE_EXPORT YalnFrameUniform {
     alignas(16) glm::mat4 proj_view_mat;
     alignas(16) glm::vec4 camera_pos;    // xyz = 相机世界坐标（高光/衰减计算用）
     alignas(16) glm::vec4 ambient;       // rgb = 环境光色 × 强度（无环境光时渲染器兜底）
-    alignas(16) glm::ivec4 counts;       // x = 动态光源数量
+    alignas(16) glm::ivec4 counts;       // x = 动态光源数量, y = 阴影光源索引(-1 表示无)
     alignas(16) YalnGPULight lights[YALN_MAX_LIGHTS];
+    alignas(16) glm::mat4 shadowMatrix;  // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
+    alignas(16) glm::vec4 shadowParams;  // x=enabled, y=normalBias, z=pcfSpread, w=1/mapSize
 };
 
 // ============================================================================
@@ -69,6 +71,9 @@ public:
     // 运行期更新角落坐标轴指示器配置（下一帧生效）
     void setAxisGizmo(const YalnAxisGizmoConfig& cfg) { m_config.axisGizmo = cfg; }
 
+    // 运行期更新阴影配置（下一帧生效；分辨率变更时重建阴影贴图）
+    void setShadowConfig(const YalnShadowConfig& cfg) override;
+
     // ---- 帧级策略与资源库 ----
     // setFramePipeline 可在 initialize 前保存，也可在 initialize 后热替换。
     bool setFramePipeline(std::unique_ptr<IYalnFramePipeline>&& pipeline) override;
@@ -100,11 +105,15 @@ private:
     // 把纹理库全部槽位写入现有描述符集的采样器数组 binding（空槽 → 白色兜底）
     void writeSamplerSlots();
 
-    void recordCommandBuffer(vk::CommandBuffer      commandBuffer,
-                             uint32_t               imageIndex,
-                             const IYalnSwapChain&  swapChain,
-                             const IYalnRenderPass& renderPass,
-                             const YalnFrameInput&  input);
+    // 把帧策略的阴影贴图视图 + 比较采样器写入描述符集的 shadowMapBinding
+    void writeShadowBinding();
+
+    void recordCommandBuffer(vk::CommandBuffer       commandBuffer,
+                             uint32_t                imageIndex,
+                             const IYalnSwapChain&   swapChain,
+                             const IYalnRenderPass&  renderPass,
+                             const YalnFrameInput&   input,
+                             const YalnShadowFrameState& shadowState);
 
     const IYalnDevice*    m_device = nullptr;
     const IYalnSwapChain* m_swapChain = nullptr;

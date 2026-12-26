@@ -1,9 +1,14 @@
 #ifndef YALN_FORWARD_PASS_H
 #define YALN_FORWARD_PASS_H
 
+#include <memory>
+
 #include "global_type.h"
 #include "yalnframe.h"
+#include "yalngraphicspipeline.h"
 #include "yalnrendertypes.h"
+#include "yalnshaderprogram.h"
+#include "yalnshadow.h"
 
 // ============================================================================
 //  YalnForwardOpaquePass —— 默认前向不透明 Pass
@@ -53,6 +58,50 @@ public:
 
 private:
     YalnPassKind m_pass;
+};
+
+// ============================================================================
+//  YalnForwardShadowPass —— 方向光阴影贴图 Pass（独立深度渲染目标）
+//
+//  与主前向通道的区别：本 Pass 自己 begin/end 一张纯深度 RenderPass
+//  （YalnShadowMap），绘制所有参与 YalnPassKind::Shadow 的投射者，
+//  结束后用管线屏障把深度附件从写入态同步到着色器只读态，供主通道 PCF 采样。
+//
+//  设计要点：
+//    - 阴影贴图与交换链无关，只在 initialize / setConfig(mapSize 变化) 时重建；
+//    - 使用与主前向管线相同的描述符布局（共享 frameDescriptorSet / UBO），
+//      光空间矩阵由渲染器统一计算，保证写入与采样两侧严格一致；
+//    - 投射者筛选沿用 drawItem.passMask 与 material.passMask 的 Shadow 位。
+// ============================================================================
+class YALN_CORE_EXPORT YalnForwardShadowPass : public IYalnFramePass
+{
+public:
+    YalnForwardShadowPass();
+    ~YalnForwardShadowPass() override;
+
+    std::string_view name() const override { return "Forward.Shadow"; }
+    YalnPassMask passMask() const override { return ::passMask(YalnPassKind::Shadow); }
+
+    bool initialize(const IYalnDevice& device, const IYalnSwapChain& swapChain) override;
+    void shutdown() override;
+    bool recreate(const IYalnSwapChain& swapChain) override;
+
+    void record(const YalnFrameContext& context) override;
+
+    // 运行期更新阴影配置；mapSize/偏移变更时重建阴影贴图与管线
+    void setConfig(const YalnShadowConfig& config);
+    const YalnShadowMap* shadowMap() const { return m_shadow.isValid() ? &m_shadow : nullptr; }
+
+private:
+    bool createPipeline(const IYalnDevice& device);
+    void destroyPipeline();
+
+    YalnShadowConfig m_config;
+    const IYalnDevice* m_device = nullptr;
+
+    YalnShadowMap m_shadow;
+    std::unique_ptr<YalnSpirvShaderProgram> m_shader;
+    std::unique_ptr<YalnGraphicsPipeline>   m_pipeline;
 };
 
 #endif // YALN_FORWARD_PASS_H

@@ -21,8 +21,10 @@ layout(binding = 0) uniform UniformBufferObject {
     mat4 proj_view_mat;
     vec4 camera_pos;      // xyz = 相机世界坐标
     vec4 ambient;         // rgb = 环境光色 × 强度
-    ivec4 counts;         // x = 动态光源数量
+    ivec4 counts;         // x = 动态光源数量，y = 阴影光源索引(-1 表示无)
     Light lights[8];
+    mat4 shadowMatrix;    // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
+    vec4 shadowParams;    // x=enabled, y=normalBias, z=pcfSpread, w=1/mapSize
 } ubo;
 
 // Push Constants - 与 core/include/yalnrendertypes.h 的 YalnMaterialPushConstants 一致
@@ -36,7 +38,35 @@ layout(push_constant) uniform PushConstants {
 // 贴图采样器数组（binding 1）：槽位由推常量 params.x 索引（推常量对 GPU 动态均匀，合规）。
 // N 必须与 core/include/yalntexture.h 的 YALN_MAX_TEXTURE_SLOTS 一致；
 // 空槽由渲染器写入槽 0 的白色兜底纹理，保证所有槽位始终有效。
-layout(binding = 1) uniform sampler2D u_albedo[64];
+layout(binding = 1) uniform sampler2D u_albedo[60];
+
+// 阴影深度贴图（binding 2）：硬件比较采样器（compareEnable + eLinear => 2x2 PCF）
+layout(binding = 2) uniform sampler2DShadow u_shadowMap;
+
+// 3x3 PCF 阴影因子：返回 [0,1]，1 = 完全受光，0 = 完全在阴影中。
+// ndc = shadowMatrix * worldPos 的透视除法结果：xy ∈ [-1,1]（光空间 NDC），z ∈ [0,1]。
+float shadowVisibility(vec3 ndc) {
+    // NDC xy -> 阴影贴图 UV [0,1]；光空间 Y 已按 Vulkan 向下翻转，与贴图 V 方向一致
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    // 超出光空间正交范围视为受光（避免阴影贴图边界外出现硬黑边）
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
+        ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    float texel  = ubo.shadowParams.w;   // 1 / mapSize
+    float spread = ubo.shadowParams.z;   // PCF 半径（texel 倍数）
+    // 常量深度偏置，抑制自阴影条纹；与光栅化 depthBias、normalBias 协同
+    float refZ = ndc.z - 0.0015;
+
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 sampleUv = uv + vec2(float(x), float(y)) * texel * spread;
+            sum += texture(u_shadowMap, vec3(sampleUv, refZ));
+        }
+    }
+    return sum / 9.0;
+}
 
 // ============================================================================
 //  Blinn-Phong 光照 + 纹理材质
@@ -49,8 +79,9 @@ void main() {
     vec3  texel  = texture(u_albedo[int(pc.params.x + 0.5)], uv).rgb;
     vec3  albedo = texel * fragColor * pc.base_color.rgb;
 
-    // dFdx/dFdy 叉积得到当前三角形的世界空间法线
-    vec3 N = normalize(cross(dFdx(worldPos), dFdy(worldPos)));
+    // dFdx/dFdy 叉积得到当前三角形的世界空间法线。
+    // Vulkan 帧缓冲 y 向下，故用 cross(dFdy, dFdx) 使朝上面法线为 +Z。
+    vec3 N = normalize(cross(dFdy(worldPos), dFdx(worldPos)));
     // 视线方向（片段 → 相机）
     vec3 V = normalize(ubo.camera_pos.xyz - worldPos);
 
@@ -92,13 +123,23 @@ void main() {
             }
         }
 
+        // 仅对投射阴影的平行光（ubo.counts.y 指定）施加阴影衰减
+        float visibility = 1.0;
+        if (ubo.shadowParams.x > 0.5 && i == ubo.counts.y) {
+            // 沿法线偏移采样点，抑制斜面上的 shadow acne
+            vec3 samplePos = worldPos + N * ubo.shadowParams.y;
+            vec4 sc = ubo.shadowMatrix * vec4(samplePos, 1.0);
+            visibility = shadowVisibility(sc.xyz / sc.w);
+        }
+
         // Blinn-Phong：漫反射 + 半程向量高光（强度/指数来自材质参数）
         float diff = max(dot(N, Ldir), 0.0);
         vec3  H    = normalize(Ldir + V);
         float spec = pow(max(dot(N, H), 0.0), max(pc.params.z, 1.0));
 
         // 高光用固定中性色 × 材质高光强度，避免把贴图色过度提亮
-        result += L.color.rgb * intensity * atten * spotF *
+        // 环境光不受阴影影响，仅衰减该光源的直射贡献
+        result += L.color.rgb * intensity * atten * spotF * visibility *
                   (albedo * diff + vec3(0.30, 0.29, 0.27) * spec * pc.params.y);
     }
 

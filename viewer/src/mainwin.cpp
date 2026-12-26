@@ -53,6 +53,8 @@
 YalnMainWin::YalnMainWin(QWidget* parent)
     : QMainWindow(parent)
 {
+    m_shadowConfig.enabled = true;  // Viewer 默认开启阴影；核心库默认关闭
+    m_shadowConfig.orthoExtent = 30.0f;
     buildUi();
     connectSignals();
     registerModelLoaders();
@@ -174,6 +176,26 @@ void YalnMainWin::buildUi()
     hideAxisAction->setData(-1);
     m_axisCornerGroup->addAction(hideAxisAction);
 
+    // 方向光阴影：总开关 + 分辨率档位（运行期热切换）
+    QAction* shadowAction = viewMenu->addAction(QString::fromUtf8("阴影(&H)"));
+    shadowAction->setCheckable(true);
+    shadowAction->setChecked(true);
+    shadowAction->setShortcut(QKeySequence("H"));
+    shadowAction->setObjectName("shadowAction");
+
+    QMenu* shadowResMenu = viewMenu->addMenu(QString::fromUtf8("阴影分辨率"));
+    m_shadowResGroup = new QActionGroup(this);
+    m_shadowResGroup->setExclusive(true);
+    const uint32_t resOptions[] = { 1024, 2048, 4096 };
+    for (uint32_t res : resOptions)
+    {
+        QAction* action = shadowResMenu->addAction(QString("%1 x %1").arg(res));
+        action->setCheckable(true);
+        action->setChecked(res == m_shadowConfig.mapSize);
+        action->setData(static_cast<int>(res));
+        m_shadowResGroup->addAction(action);
+    }
+
     // ---- 场景菜单 ----
     QMenu* sceneMenu = menuBar->addMenu(QString::fromUtf8("场景(&S)"));
     QAction* loadAction = sceneMenu->addAction(QString::fromUtf8("加载村庄场景"));
@@ -278,6 +300,10 @@ void YalnMainWin::connectSignals()
             this, &YalnMainWin::onRenderModeTriggered);
     connect(m_axisCornerGroup, &QActionGroup::triggered,
             this, &YalnMainWin::onAxisGizmoCornerChanged);
+    QAction* shadowAction = findChild<QAction*>("shadowAction");
+    connect(shadowAction, &QAction::toggled, this, &YalnMainWin::onToggleShadow);
+    connect(m_shadowResGroup, &QActionGroup::triggered,
+            this, &YalnMainWin::onShadowResolutionChanged);
 
     // ---- 分屏对比 ----
     QAction* splitAction = findChild<QAction*>("splitAction");
@@ -866,6 +892,28 @@ void YalnMainWin::onAxisGizmoCornerChanged(QAction* action)
     m_viewer->setAxisGizmo(cfg);
 }
 
+void YalnMainWin::onToggleShadow(bool enabled)
+{
+    m_shadowConfig.enabled = enabled;
+    if (m_viewer != nullptr)
+    {
+        m_viewer->setShadowConfig(m_shadowConfig);
+    }
+    showStatus(enabled ? QString::fromUtf8("阴影已开启")
+                       : QString::fromUtf8("阴影已关闭"));
+}
+
+void YalnMainWin::onShadowResolutionChanged(QAction* action)
+{
+    if (action == nullptr || m_viewer == nullptr)
+    {
+        return;
+    }
+    m_shadowConfig.mapSize = static_cast<uint32_t>(action->data().toInt());
+    m_viewer->setShadowConfig(m_shadowConfig);
+    showStatus(QString::fromUtf8("阴影分辨率: %1 x %1").arg(m_shadowConfig.mapSize));
+}
+
 void YalnMainWin::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
@@ -984,6 +1032,7 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
 
     YalnRendererConfig rc = YalnRendererConfig::makeDefault();
     rc.clearColor = { 0.53f, 0.81f, 0.92f, 1.0f };  // 天空蓝
+    rc.shadow = m_shadowConfig;
     m_viewer->setRendererConfig(rc);
 
     if (!m_viewer->initialize(appName))

@@ -29,6 +29,13 @@ YalnPipelineConfig YalnPipelineConfig::makeDefault()
         YALN_MAX_TEXTURE_SLOTS,
         vk::ShaderStageFlagBits::eFragment,
         nullptr));
+    // 阴影深度贴图（sampler2DShadow）：片段阶段采样，硬件比较 PCF
+    config.descriptorBindings.push_back(vk::DescriptorSetLayoutBinding(
+        2,
+        vk::DescriptorType::eCombinedImageSampler,
+        1,
+        vk::ShaderStageFlagBits::eFragment,
+        nullptr));
     return config;
 }
 
@@ -147,11 +154,13 @@ bool YalnGraphicsPipeline::create(const IYalnDevice&          device,
         vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
         vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA);
 
+    // 纯深度通道（colorAttachmentCount=0）不提供颜色混合附件
     vk::PipelineColorBlendStateCreateInfo colorBlending(
         {},
         VK_FALSE,
         vk::LogicOp::eCopy,
-        1, &colorBlendAttachment,
+        m_config.colorAttachmentCount,
+        m_config.colorAttachmentCount > 0 ? &colorBlendAttachment : nullptr,
         { 0.0f, 0.0f, 0.0f, 0.0f });
 
     // ---- 深度模板状态（可选）----

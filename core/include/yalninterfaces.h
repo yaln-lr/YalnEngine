@@ -45,6 +45,7 @@ class YalnMesh;
 
 // 帧级策略与资源库（定义在各自头文件；接口层只前向声明）
 class IYalnFramePipeline;
+class YalnShadowMap;
 class YalnPipelineLibrary;
 class YalnMaterialLibrary;
 class YalnRenderResources;
@@ -119,6 +120,10 @@ struct YALN_CORE_EXPORT YalnPipelineConfig {
     float depthBiasClamp          = 0.0f;
     float depthBiasSlopeFactor    = 0.0f;
 
+    // 渲染通道颜色附件数：主前向通道为 1；纯深度通道（阴影贴图）为 0。
+    // Vulkan 要求管线颜色混合状态 attachmentCount 与 renderPass 一致。
+    uint32_t colorAttachmentCount = 1;
+
     bool blendEnable = false;
     vk::BlendFactor blendSrcColorFactor = vk::BlendFactor::eSrcAlpha;
     vk::BlendFactor blendDstColorFactor = vk::BlendFactor::eOneMinusSrcAlpha;
@@ -161,6 +166,33 @@ struct YALN_CORE_EXPORT YalnAxisGizmoConfig {
     float               axisLenNdc = 0.55f; // 轴长（相对角落半宽）
 };
 
+// ---- 阴影配置（方向光阴影贴图；独立渲染目标，由帧级策略驱动）----
+// 参数集中在此，运行期可热更新（mapSize 变更触发阴影贴图重建）。
+// 静态工具方法在 yalnshadow.cpp 实现，供帧策略挑选光源并计算光空间矩阵。
+struct YALN_CORE_EXPORT YalnShadowConfig
+{
+    bool     enabled = false;   // 默认关闭，保证既有应用行为不变（Viewer 层按需开启）
+    uint32_t mapSize = 2048;    // 阴影贴图分辨率（正方形，建议 1024/2048/4096）
+
+    float     orthoExtent = 30.0f;                 // 光空间正交半宽（覆盖场景投影）
+    glm::vec3 focusCenter{ 0.0f, 0.0f, 1.0f };     // 正交相机注视中心
+
+    // 深度偏移：抑制 shadow acne，过大会导致 peter-panning（阴影脱离物体）
+    float depthBiasConstant = 1.25f;  // 阴影 Pass 光栅化常量偏移
+    float depthBiasSlope    = 2.50f;  // 阴影 Pass 光栅化斜率偏移
+    float normalBias        = 0.02f;  // 采样侧沿法线的深度偏移
+    float pcfSpread         = 1.0f;   // PCF 采样半径（texel 倍数）
+
+    // 从灯光集合中挑选投射阴影的方向光；返回 nullptr 表示无可用光源
+    static const YalnGPULight* findShadowLight(const YalnLightFrameData& lights);
+
+    // 由方向光与配置计算光空间 VP 矩阵（世界坐标 -> 阴影贴图 NDC [0,1]）。
+    // 深度 [0,1] 为 Vulkan 原生范围，Y 方向与主相机一致向下，
+    // 因此 lightSpaceMatrix * worldPos 的 xy*0.5+0.5 可直接作贴图 UV。
+    static glm::mat4 computeLightSpaceMatrix(const YalnGPULight& light,
+                                             const YalnShadowConfig& config);
+};
+
 // ---- 渲染器配置 ----
 // 约束：maxFramesInFlight ∈ [1, 交换链图像数量]；uniformBinding 须存在于管线描述符绑定
 struct YALN_CORE_EXPORT YalnRendererConfig {
@@ -168,10 +200,14 @@ struct YALN_CORE_EXPORT YalnRendererConfig {
     uint32_t uniformBinding    = 0;
     // 贴图采样器数组所在 binding（须与管线 descriptorBindings 中的采样器数组一致）
     uint32_t samplerArrayBinding = 1;
+    // 阴影深度贴图所在 binding（须与管线 descriptorBindings 中的 sampler2DShadow 一致）
+    uint32_t shadowMapBinding = 2;
     // 清除色（渲染窗口背景）：天空蓝——空场景与已加载场景共用同一片"天空"
     std::array<float, 4> clearColor = { 0.53f, 0.78f, 0.92f, 1.0f };
     // 角落坐标轴指示器（None 关闭；运行期可热更新）
     YalnAxisGizmoConfig axisGizmo;
+    // 方向光阴影（运行期可热更新）
+    YalnShadowConfig shadow;
 
     static YalnRendererConfig makeDefault() { return {}; }
 };
@@ -539,6 +575,9 @@ public:
 
     // 运行期更新角落坐标轴指示器配置（默认空实现，兼容不支持的实现）
     virtual void setAxisGizmo(const YalnAxisGizmoConfig& /*cfg*/) {}
+
+    // 运行期更新阴影配置（默认空实现，兼容不支持的实现）
+    virtual void setShadowConfig(const YalnShadowConfig& /*cfg*/) {}
 
     // ---- 纹理扩展点：创建 GPU 纹理（槽位模型，详见 docs/纹理材质系统设计说明.md）----
     // 槽位已满或参数非法返回无效句柄；纹理随渲染器生命周期管理。

@@ -8,6 +8,7 @@
 #include "../include/yalnmesh.h"
 #include "../include/yalnframe.h"
 #include "../include/yalnforwardpipeline.h"
+#include "../include/yalnshadow.h"
 
 #include <algorithm>
 #include <array>
@@ -34,18 +35,29 @@ bool YalnRenderer::initialize(const IYalnDevice&        device,
 
     if (!createCommandPool())                          return false;
 
-    // 贴图槽位数 vs 设备上限（超出时管线布局创建会失败，提前告警）
+    // 采样器总数（贴图槽 + 阴影贴图）vs 设备每阶段上限（超出时管线布局创建失败）
     const auto samplerLimit = device.physicalDevice().getProperties().limits
                                  .maxPerStageDescriptorSamplers;
-    if (samplerLimit < YALN_MAX_TEXTURE_SLOTS)
+    if (samplerLimit < YALN_MAX_TEXTURE_SLOTS + 1)
     {
         YalnLog::error() << "YalnRenderer: 设备 maxPerStageDescriptorSamplers=" << samplerLimit
-                  << " < 贴图槽位数 " << YALN_MAX_TEXTURE_SLOTS << "，贴图管线可能创建失败"
-                  << std::endl;
+                  << " < 所需采样器数 " << (YALN_MAX_TEXTURE_SLOTS + 1)
+                  << "（贴图槽 + 阴影），管线可能创建失败" << std::endl;
     }
 
     // 槽 0 白色兜底纹理（描述符写入依赖它；须在 createDescriptorSets 之前就绪）
     if (!m_resources.textures().ensureWhiteFallback(device, m_commandPool))
+    {
+        return false;
+    }
+
+    // 帧级策略先初始化：它持有的阴影贴图需被描述符集引用（createDescriptorSets 查询）
+    if (m_framePipeline == nullptr)
+    {
+        m_framePipeline = std::make_unique<YalnForwardFramePipeline>();
+    }
+    m_framePipeline->setShadowConfig(config.shadow);
+    if (!m_framePipeline->initialize(device, swapChain))
     {
         return false;
     }
@@ -64,16 +76,6 @@ bool YalnRenderer::initialize(const IYalnDevice&        device,
     // 默认材质句柄 0：白色乘色 + 默认管线 + 参与全部 Pass
     m_resources.materials().clear();
     m_resources.ensureDefaultMaterial(defaultPipeline);
-
-    // 帧级策略：若调用方未预先注入，则使用默认 Forward
-    if (m_framePipeline == nullptr)
-    {
-        m_framePipeline = std::make_unique<YalnForwardFramePipeline>();
-    }
-    if (!m_framePipeline->initialize(device, swapChain))
-    {
-        return false;
-    }
 
     m_currentFrame = 0;
     m_initialized  = true;
@@ -155,6 +157,7 @@ bool YalnRenderer::setFramePipeline(std::unique_ptr<IYalnFramePipeline>&& pipeli
             m_framePipeline->shutdown();
         }
         m_framePipeline = std::move(pipeline);
+        writeShadowBinding();
         return true;
     }
 
@@ -209,9 +212,9 @@ bool YalnRenderer::createDescriptorPool(const IYalnSwapChain& swapChain)
 
     const std::array<vk::DescriptorPoolSize, 2> poolSizes = {{
         { vk::DescriptorType::eUniformBuffer, imageCount },
-        // 贴图采样器数组：每图像一套描述符集 × YALN_MAX_TEXTURE_SLOTS 槽位
+        // 贴图采样器数组（YALN_MAX_TEXTURE_SLOTS 槽）+ 阴影贴图（1 槽）
         { vk::DescriptorType::eCombinedImageSampler,
-          imageCount * YALN_MAX_TEXTURE_SLOTS }
+          imageCount * (YALN_MAX_TEXTURE_SLOTS + 1) }
     }};
 
     const vk::DescriptorPoolCreateInfo poolInfo(
@@ -271,8 +274,58 @@ bool YalnRenderer::createDescriptorSets(const IYalnSwapChain& swapChain, const I
 
     // 贴图采样器数组（binding = samplerArrayBinding）：所有槽位写入有效纹理
     writeSamplerSlots();
+    // 阴影深度贴图（binding = shadowMapBinding）
+    writeShadowBinding();
 
     return true;
+}
+
+void YalnRenderer::writeShadowBinding()
+{
+    if (m_descriptorSets.empty() || m_framePipeline == nullptr)
+    {
+        return;
+    }
+    const YalnShadowMap* shadowMap = m_framePipeline->shadowMap();
+    if (shadowMap == nullptr || !shadowMap->isValid())
+    {
+        return;
+    }
+
+    const vk::DescriptorImageInfo imageInfo(
+        *shadowMap->sampler(),
+        *shadowMap->view(),
+        vk::ImageLayout::eShaderReadOnlyOptimal);
+
+    std::vector<vk::WriteDescriptorSet> writes;
+    writes.reserve(m_descriptorSets.size());
+    for (auto& set : m_descriptorSets)
+    {
+        writes.push_back(vk::WriteDescriptorSet(
+            *set,
+            m_config.shadowMapBinding, 0, 1,
+            vk::DescriptorType::eCombinedImageSampler,
+            &imageInfo,
+            nullptr,
+            nullptr));
+    }
+
+    m_device->device().updateDescriptorSets(writes, {});
+}
+
+void YalnRenderer::setShadowConfig(const YalnShadowConfig& cfg)
+{
+    m_config.shadow = cfg;
+    if (m_framePipeline != nullptr)
+    {
+        if (m_device != nullptr)
+        {
+            m_device->waitIdle();
+        }
+        m_framePipeline->setShadowConfig(cfg);
+        // 分辨率可能触发阴影贴图重建，重新写入描述符集
+        writeShadowBinding();
+    }
 }
 
 void YalnRenderer::writeSamplerSlots()
@@ -469,13 +522,44 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
             ubo.lights[lightCount++] = gpu;
         }
     }
-    ubo.counts = glm::ivec4(static_cast<int>(lightCount), 0, 0, 0);
+    ubo.counts = glm::ivec4(static_cast<int>(lightCount), -1, 0, 0);
+
+    // 阴影：挑第一盏方向光计算光空间矩阵，并写入 UBO 与帧上下文
+    //（阴影 Pass 与主光照计算共用同一矩阵，杜绝两侧不一致）
+    YalnShadowFrameState shadowState;
+    const YalnShadowConfig& shadowCfg = m_config.shadow;
+    if (shadowCfg.enabled && input.lights)
+    {
+        const YalnGPULight* shadowLight = YalnShadowConfig::findShadowLight(*input.lights);
+        if (shadowLight != nullptr)
+        {
+            // 记录该光源在打包后的 lights[] 中的索引，供片段着色器精确施加阴影
+            for (uint32_t i = 0; i < lightCount; ++i)
+            {
+                if (ubo.lights[i].params.w == shadowLight->params.w &&
+                    ubo.lights[i].direction == shadowLight->direction)
+                {
+                    ubo.counts.y = static_cast<int>(i);
+                    break;
+                }
+            }
+            shadowState.lightSpaceMatrix =
+                YalnShadowConfig::computeLightSpaceMatrix(*shadowLight, shadowCfg);
+            shadowState.enabled = true;
+        }
+    }
+    ubo.shadowMatrix = shadowState.lightSpaceMatrix;
+    ubo.shadowParams = glm::vec4(
+        shadowState.enabled ? 1.0f : 0.0f,
+        shadowCfg.normalBias,
+        shadowCfg.pcfSpread,
+        1.0f / static_cast<float>(std::max<uint32_t>(1, shadowCfg.mapSize)));
 
     m_uniformBuffers[imageIndex].write(&ubo, sizeof(ubo));
 
     // 录制
     recordCommandBuffer(*m_commandBuffers[imageIndex], imageIndex,
-                        swapChain, renderPass, input);
+                        swapChain, renderPass, input, shadowState);
 
     // 该图像是否仍被旧帧使用
     if (m_imagesInFlight[imageIndex] != VK_NULL_HANDLE)
@@ -535,11 +619,12 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
     return FrameResult::Rendered;
 }
 
-void YalnRenderer::recordCommandBuffer(vk::CommandBuffer      commandBuffer,
-                                       uint32_t               imageIndex,
-                                       const IYalnSwapChain&  swapChain,
-                                       const IYalnRenderPass& renderPass,
-                                       const YalnFrameInput&  input)
+void YalnRenderer::recordCommandBuffer(vk::CommandBuffer       commandBuffer,
+                                       uint32_t                imageIndex,
+                                       const IYalnSwapChain&   swapChain,
+                                       const IYalnRenderPass&  renderPass,
+                                       const YalnFrameInput&   input,
+                                       const YalnShadowFrameState& shadowState)
 {
     commandBuffer.reset();
 
@@ -558,6 +643,7 @@ void YalnRenderer::recordCommandBuffer(vk::CommandBuffer      commandBuffer,
         context.rendererConfig = &m_config;
         context.pipelines      = &m_resources.psos();
         context.materials      = &m_resources.materials();
+        context.shadow         = shadowState;
 
         if (!m_descriptorSets.empty() && imageIndex < m_descriptorSets.size())
         {

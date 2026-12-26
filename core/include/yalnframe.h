@@ -37,6 +37,14 @@ struct YALN_CORE_EXPORT YalnMaterialOverride
     std::uint8_t overlayCount = 0;
 };
 
+// 每帧阴影状态：由渲染器按当前光源与配置统一计算一次，
+// 保证阴影 Pass 与主光照计算使用完全相同的光空间矩阵。
+struct YALN_CORE_EXPORT YalnShadowFrameState
+{
+    bool      enabled = false;
+    glm::mat4 lightSpaceMatrix{ 1.0f };
+};
+
 // 每帧录制时传给 FramePipeline / FramePass 的只读上下文。
 // 所有指针在 record() 期间有效，实现不得保存。
 struct YALN_CORE_EXPORT YalnFrameContext
@@ -60,6 +68,9 @@ struct YALN_CORE_EXPORT YalnFrameContext
 
     // 渲染器为当前交换链图像分配好的 UBO 描述符集；无描述符布局时为空。
     vk::DescriptorSet frameDescriptorSet = VK_NULL_HANDLE;
+
+    // 本帧阴影状态（光空间矩阵由渲染器统一计算并已写入 UBO）
+    YalnShadowFrameState shadow;
 };
 
 // 一个逻辑 Pass。默认 Forward 的 Opaque Pass 是它的一个实现。
@@ -114,6 +125,14 @@ public:
     }
 
     virtual void record(const YalnFrameContext& context) = 0;
+
+    // ---- 阴影扩展点 ----
+    // 帧策略若持有阴影贴图资源，通过这里暴露给渲染器写入主管线描述符集。
+    // 默认实现返回 nullptr（不支持阴影的策略保持兼容）。
+    virtual const class YalnShadowMap* shadowMap() const { return nullptr; }
+
+    // 运行期更新阴影配置（默认空实现；支持阴影的策略负责热重建资源）
+    virtual void setShadowConfig([[maybe_unused]] const YalnShadowConfig& cfg) {}
 };
 
 #endif // YALN_FRAME_H

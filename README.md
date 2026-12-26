@@ -18,11 +18,12 @@ YalnEngine/
 │   │   ├── yalnrenderresources.h # 应用级资源聚合（PSO/材质/纹理/网格注册表）
 │   │   ├── yalnframe.h         # 帧策略接口（IYalnFramePipeline / IYalnFramePass）
 │   │   ├── yalnforwardpipeline.h # 默认 Forward 整帧策略
-│   │   ├── yalnforwardpass.h   # 默认前向 Pass（Opaque + 叠加材质）
+│   │   ├── yalnforwardpass.h   # 默认前向 Pass（Opaque + 叠加材质 + 阴影）
+│   │   ├── yalnshadow.h        # 方向光阴影贴图资源（深度图像/比较采样器/光空间矩阵）
 │   │   ├── yalnpipelinelibrary.h # PSO 注册表（YalnPipelineHandle）
 │   │   ├── yalnmateriallibrary.h # 材质注册表（YalnMaterialHandle）
 │   │   ├── yalnmeshlibrary.h   # 网格注册表（YalnMeshHandle，网格所有权在库）
-│   │   ├── yalntexture.h       # GPU 纹理 + 纹理注册表（64 槽位 + 白色兜底）
+│   │   ├── yalntexture.h       # GPU 纹理 + 纹理注册表（60 槽位 + 白色兜底，余量留给阴影采样器）
 │   │   ├── yalnconfigvalidator.h # 跨系统组合合理性校验（9 类问题一次性报告）
 │   │   ├── yalnlog.h           # 统一日志出口（error/info，可重定向 sink）
 │   │   ├── yalnrendertypes.h   # 句柄 / Pass 掩码 / 材质推常量
@@ -53,11 +54,13 @@ YalnEngine/
 │   ├── vertex_pcn.vert         # PCN 演示顶点着色器（位置+颜色+法线）
 │   ├── vertex_pcn.frag         # PCN 演示片元着色器（法线 Blinn-Phong）
 │   ├── gizmo.vert              # 视角角落坐标轴指示器顶点着色器（视图旋转投影 + push constant）
-│   └── gizmo.frag              # 角落坐标轴指示器片元着色器（纯色输出）
+│   ├── gizmo.frag              # 角落坐标轴指示器片元着色器（纯色输出）
+│   ├── shadow.vert             # 阴影贴图顶点着色器（光空间矩阵 × 模型矩阵）
+│   └── shadow.frag             # 阴影贴图片元着色器（纯深度通道空入口）
 ├── docs/                       # 设计文档
 │   ├── 渲染管线接口使用说明.md   # 帧策略/Pass/材质/管线扩展点
 │   ├── 架构重构说明.md          # 场景/渲染世界/资源聚合分层与死代码清理
-│   ├── 纹理材质系统设计说明.md   # albedo 贴图、64 槽位、程序化贴图方案
+│   ├── 纹理材质系统设计说明.md   # albedo 贴图、60 槽位、程序化贴图方案
 │   ├── Viewer渲染模式与MainWindow重构.md # 渲染模式/场景工厂/主窗口重构
 │   ├── 灯光系统设计说明.md      # 灯光架构、法线方案、衰减模型、v2 方向
 │   ├── 通用顶点体系设计与实现.md # 语义化顶点布局、预设、自定义格式四步走
@@ -139,6 +142,8 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | `…` → `正常+网格` | 原色填充之上叠加一层线框 |
 | `View` → `坐标轴指示器` → `左上角/右上角/左下角/右下角` | 视角角落 XYZ 坐标轴方向指示器的显示位置（互斥单选，默认右上角，下一帧生效） |
 | `…` → `隐藏` | 关闭坐标轴指示器 |
+| `View` → `阴影`（H） | 方向光阴影贴图总开关（默认开启，下一帧生效） |
+| `…` → `阴影分辨率` → `1024/2048/4096 x 1024/2048/4096` | 阴影贴图分辨率档位（互斥单选，默认 2048，切换即时重建贴图） |
 
 切换只改 drawable 的主材质句柄与叠加材质列表，不重建 GPU 资源，任意时刻可切、下一帧生效；线框 PSO 带深度偏移并关闭深度写入，避免与实体共面 z-fighting（详见 `docs/Viewer渲染模式与MainWindow重构.md`）。
 
@@ -188,7 +193,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **可替换帧管线**: `IYalnFramePipeline` / `IYalnFramePass` 组织整帧与逻辑 Pass，默认 Forward；PSO 与材质分别经 `YalnPipelineLibrary` / `YalnMaterialLibrary` 注册，绘制项可按材质或按对象切换管线（详见 `docs/渲染管线接口使用说明.md`）
 - **场景树渲染**: 组/叶/变换（位移、旋转、缩放、自旋）/开关/公告板节点，`update()` 每帧重算世界矩阵并收集绘制实例，`YalnRenderWorld::buildFrame()` 据此生成绘制项
 - **网格所有权与去重**: 网格由 `YalnMeshLibrary` 持有，绘制项只保存「库引用 + `YalnMeshHandle`」，无悬空裸指针；同一网格被多处实例引用时只占一份显存（约 259 个绘制项仅 30 余份缓冲）
-- **纹理系统**: 默认前向管线支持 albedo 贴图（64 槽位，槽 0 为白色兜底），核心库 Qt-free、贴图为 RGBA8 内存描述，viewer 侧生成 10 张 256×256 程序化贴图（详见 `docs/纹理材质系统设计说明.md`）
+- **纹理系统**: 默认前向管线支持 albedo 贴图（60 槽位，槽 0 为白色兜底，为阴影采样器预留 4 槽余量），核心库 Qt-free、贴图为 RGBA8 内存描述，viewer 侧生成 10 张 256×256 程序化贴图（详见 `docs/纹理材质系统设计说明.md`）
 - **Vulkan 渲染管线**: 完整的图形管线初始化（实例、设备、交换链、渲染通道、深度测试等）
 - **GLM 矩阵运算**: 模型、视图、投影矩阵变换
 - **四元数旋转**: 节点、绘制项与相机朝向统一使用 Eigen 四元数，增量旋转无万向死锁
@@ -207,6 +212,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **视锥剔除**: `YalnRenderWorld::buildFrame()` 按相机视锥对实例包围盒做 AABB 测试并跳过不可见项（可运行时开关，`view.drawStats()` 输出可见/剔除/实例数，无包围盒的实例保守保留；详见 `core/include/yalnfrustum.h`）
 - **分屏对比渲染**: 同一场景左右两半分别用不同渲染模式绘制，视口内竖线可拖动调比例，右侧属性面板设置每侧模式（详见 `docs/分屏对比渲染实现方案.md`）
 - **角落坐标轴指示器**: 视图角落常驻 XYZ 方向指示器（X 红 / Y 绿 / Z 蓝，负半轴变暗），随相机视图矩阵实时旋转；独立管线在主渲染 Pass 末尾绘制、无深度测试不受场景遮挡、恢复全屏 scissor 不受分屏裁切，懒初始化且可热更新角落位置（`view.setAxisGizmo()`，`YalnRendererConfig::axisGizmo` 设 `None` 可关闭）
+- **方向光阴影贴图**: 第一盏平行光经正交光空间渲染独立纯深度 Pass（默认 2048²，`1024/2048/4096` 可热切换），主管线以 `sampler2DShadow` 硬件比较采样 + 3×3 PCF、法线偏移与光栅化深度偏移协同抗 acne；光空间矩阵由渲染器每帧统一计算并同时写入 UBO 与阴影 Pass，杜绝采样两侧不一致；投射者按 `YalnPassKind::Shadow` 位筛选（默认材质全位通过），视图菜单 `阴影(H)` 可开关，核心库默认关闭（`view.setShadowConfig()`，`YalnRendererConfig::shadow`）
 - **共享所有权场景图**: 节点 / 绘制项 / 光源由 `shared_ptr` 持有、父节点弱回指（`weak_ptr`）避免引用环，绘制实例与渲染模式控制器不再保存悬空裸指针；`view.scene()` 返回 `shared_ptr<IYalnScene>`
 
 ## 核心 API

@@ -70,10 +70,20 @@ if(GLSLC_EXECUTABLE)
         COMMAND ${GLSLC_EXECUTABLE} ${STAGE_FRAG} ${SHADER_DIR}/gizmo.frag -o ${SPV_DIR}/gizmo.frag.spv
         DEPENDS ${SHADER_DIR}/gizmo.frag COMMENT "Compiling gizmo fragment shader")
 
+    # 方向光阴影贴图（纯深度 Pass）
+    add_custom_command(OUTPUT ${SPV_DIR}/shadow.vert.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${STAGE_VERT} ${SHADER_DIR}/shadow.vert -o ${SPV_DIR}/shadow.vert.spv
+        DEPENDS ${SHADER_DIR}/shadow.vert COMMENT "Compiling shadow vertex shader")
+
+    add_custom_command(OUTPUT ${SPV_DIR}/shadow.frag.spv
+        COMMAND ${GLSLC_EXECUTABLE} ${STAGE_FRAG} ${SHADER_DIR}/shadow.frag -o ${SPV_DIR}/shadow.frag.spv
+        DEPENDS ${SHADER_DIR}/shadow.frag COMMENT "Compiling shadow fragment shader")
+
     add_custom_target(compile_shaders ALL
         DEPENDS ${SPV_DIR}/shader.vert.spv ${SPV_DIR}/shader.frag.spv ${SPV_DIR}/white.frag.spv
                 ${SPV_DIR}/vertex_pcn.vert.spv ${SPV_DIR}/vertex_pcn.frag.spv
-                ${SPV_DIR}/gizmo.vert.spv ${SPV_DIR}/gizmo.frag.spv)
+                ${SPV_DIR}/gizmo.vert.spv ${SPV_DIR}/gizmo.frag.spv
+                ${SPV_DIR}/shadow.vert.spv ${SPV_DIR}/shadow.frag.spv)
         
 else()
     message(WARNING "glslc not found, shader compilation skipped")

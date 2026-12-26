@@ -27,8 +27,10 @@ layout(binding = 0) uniform UniformBufferObject {
     mat4 proj_view_mat;
     vec4 camera_pos;      // xyz = 相机世界坐标
     vec4 ambient;         // rgb = 环境光色 × 强度
-    ivec4 counts;         // x = 动态光源数量
+    ivec4 counts;         // x = 动态光源数量，y = 阴影光源索引(-1 表示无)
     Light lights[8];
+    mat4 shadowMatrix;    // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
+    vec4 shadowParams;    // x=enabled, y=normalBias, z=pcfSpread, w=1/mapSize
 } ubo;
 
 // Push Constants - 与 core/include/yalnrendertypes.h 的 YalnMaterialPushConstants 一致

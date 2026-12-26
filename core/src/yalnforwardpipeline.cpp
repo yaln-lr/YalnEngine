@@ -67,6 +67,9 @@ YalnForwardFramePipeline::YalnForwardFramePipeline()
     // 叠加 Pass 常驻但无开关：没有叠加材质时它不录制任何命令。
     addPass(std::make_unique<YalnForwardOpaquePass>());
     addPass(std::make_unique<YalnMaterialOverlayPass>(YalnPassKind::Outline));
+
+    // 阴影独立成 Pass，但在主 RenderPass 之前录制（不在 m_passes 中）
+    m_shadowPass = std::make_unique<YalnForwardShadowPass>();
 }
 
 bool YalnForwardFramePipeline::initialize(const IYalnDevice& device,
@@ -74,6 +77,16 @@ bool YalnForwardFramePipeline::initialize(const IYalnDevice& device,
 {
     m_device = &device;
     m_swapChain = &swapChain;
+
+    if (m_shadowPass != nullptr)
+    {
+        m_shadowPass->setConfig(m_shadowConfig);
+        if (!m_shadowPass->initialize(device, swapChain))
+        {
+            YalnLog::error() << "[YalnForwardFramePipeline] 阴影 Pass 初始化失败" << std::endl;
+            return false;
+        }
+    }
 
     for (const auto& pass : m_passes)
     {
@@ -96,6 +109,10 @@ void YalnForwardFramePipeline::shutdown()
             pass->shutdown();
         }
     }
+    if (m_shadowPass != nullptr)
+    {
+        m_shadowPass->shutdown();
+    }
     m_gizmo.destroy();
     m_device = nullptr;
     m_swapChain = nullptr;
@@ -105,6 +122,10 @@ bool YalnForwardFramePipeline::recreate(const IYalnSwapChain& swapChain)
 {
     m_swapChain = &swapChain;
 
+    if (m_shadowPass != nullptr && !m_shadowPass->recreate(swapChain))
+    {
+        return false;
+    }
     for (const auto& pass : m_passes)
     {
         if (pass != nullptr && !pass->recreate(swapChain))
@@ -115,6 +136,20 @@ bool YalnForwardFramePipeline::recreate(const IYalnSwapChain& swapChain)
         }
     }
     return true;
+}
+
+const YalnShadowMap* YalnForwardFramePipeline::shadowMap() const
+{
+    return m_shadowPass != nullptr ? m_shadowPass->shadowMap() : nullptr;
+}
+
+void YalnForwardFramePipeline::setShadowConfig(const YalnShadowConfig& config)
+{
+    m_shadowConfig = config;
+    if (m_shadowPass != nullptr)
+    {
+        m_shadowPass->setConfig(config);
+    }
 }
 
 void YalnForwardFramePipeline::record(const YalnFrameContext& context)
@@ -131,6 +166,12 @@ void YalnForwardFramePipeline::record(const YalnFrameContext& context)
     if (context.imageIndex >= framebuffers.size())
     {
         return;
+    }
+
+    // 阴影 Pass：在主 RenderPass 之前渲染独立的深度贴图（含写入->采样屏障）
+    if (m_shadowPass != nullptr)
+    {
+        m_shadowPass->record(context);
     }
 
     // 默认 Forward 拥有主渲染通道：清屏 + 深度，随后按顺序执行 Pass。

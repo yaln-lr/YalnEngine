@@ -11,8 +11,10 @@
 
 #include "global_type.h"
 #include "yalnframe.h"
+#include "yalnforwardpass.h"
 #include "yalngraphicspipeline.h"
 #include "yalnshaderprogram.h"
+#include "yalnshadow.h"
 
 // ============================================================================
 //  YalnSplitConfig —— 分屏对比渲染配置
@@ -69,6 +71,10 @@ public:
     void clearSplit() { m_split.reset(); }
     const YalnSplitConfig* splitConfig() const { return m_split.has_value() ? &*m_split : nullptr; }
 
+    // ---- 阴影扩展点实现 ----
+    const YalnShadowMap* shadowMap() const override;
+    void setShadowConfig(const YalnShadowConfig& config) override;
+
 private:
     // 角落坐标轴 gizmo 的 Vulkan 资源（懒初始化：首次绘制时按 renderPass 创建）
     struct GizmoResources {
@@ -91,6 +97,10 @@ private:
 
     std::optional<YalnSplitConfig> m_split;
     GizmoResources m_gizmo;
+
+    // 阴影 Pass：独立深度渲染目标，在主 RenderPass 之前录制
+    std::unique_ptr<YalnForwardShadowPass> m_shadowPass;
+    YalnShadowConfig m_shadowConfig;
 };
 
 #endif // YALN_FORWARD_PIPELINE_H

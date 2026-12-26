@@ -6,6 +6,7 @@
 #include <memory>
 #include <string_view>
 
+#include "yalninterfaces.h"
 #include "yalnscenefactory.h"
 #include "yalnrendermodecontroller.h"
 #include "yalnvillagetextures.h"
@@ -47,6 +48,8 @@ private slots:
     void onSplitMoved(float ratio);
     void onSplitModeChanged();
     void onAxisGizmoCornerChanged(QAction* action);
+    void onToggleShadow(bool enabled);
+    void onShadowResolutionChanged(QAction* action);
     void onConfigureSun();
     void onAbout();
     void onQuit();
@@ -84,6 +87,10 @@ private:
 
     // ---- 坐标轴指示器（渲染器内绘制，仅需记住菜单组）----
     QActionGroup*     m_axisCornerGroup = nullptr;
+
+    // ---- 方向光阴影 ----
+    QActionGroup*   m_shadowResGroup = nullptr;
+    YalnShadowConfig m_shadowConfig;
 
     std::unique_ptr<YalnRenderModeController> m_modeController;
 

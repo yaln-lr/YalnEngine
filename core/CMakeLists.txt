@@ -26,8 +26,9 @@ set(YALN_CORE_SRCS
     ./src/yalnpipelinelibrary.cpp  # PSO 注册表
     ./src/yalnmateriallibrary.cpp  # 材质注册表
     ./src/yalntexture.cpp          # GPU 纹理资源 + 纹理注册表（槽位模型）
-    ./src/yalnforwardpass.cpp      # 默认前向 Opaque Pass
+    ./src/yalnforwardpass.cpp      # 默认前向 Opaque / Overlay / Shadow Pass
     ./src/yalnforwardpipeline.cpp  # 默认 Forward 整帧策略
+    ./src/yalnshadow.cpp           # 阴影贴图资源与光空间矩阵
 
     # ---- 其它 ----
     ./src/yalnvertex.cpp
@@ -66,6 +67,7 @@ set(YALN_CORE_HDRS
     ./include/yalnframe.h
     ./include/yalnforwardpass.h
     ./include/yalnforwardpipeline.h
+    ./include/yalnshadow.h
 
     ./include/yalnvertex.h
     ./include/yalnlog.h

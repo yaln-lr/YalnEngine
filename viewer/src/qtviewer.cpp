@@ -17,8 +17,8 @@ QtViewer::QtViewer(QWindow* parent)
     , m_lastMouseY(0.0f)
     , m_mouseButton(-1)
     , m_rotationSensitivity(0.005f)
-    , m_panSensitivity(0.005f)
-    , m_zoomSensitivity(0.002f)
+    , m_panSensitivity(0.0017f)
+    , m_zoomSensitivity(0.12f)
     , m_frameCount(0)
     , m_width(800)
     , m_height(600)
@@ -223,8 +223,10 @@ void QtViewer::handleKeyInput(int key, bool pressed)
 {
     if (!pressed || !camera()) return;
 
-    const float moveSpeed = 0.2f;
     glm::vec3 pos = camera()->getPosition();
+    const glm::vec3 target = camera()->getTarget();
+    // 键盘移动步长按视距等比缩放，避免大尺度模型下 WASD/缩放键过慢
+    const float moveSpeed = glm::length(camera()->getTarget() - pos) * 0.007f;
 
     switch (key) {
         // WASD：水平移动（Z 轴向上，地面为 XY 平面）
@@ -247,16 +249,16 @@ void QtViewer::handleKeyInput(int key, bool pressed)
             pos.z += moveSpeed;   // 上升
             break;
 
-        // +/-：调整相机距离
+        // +/-：沿视线等比调整相机距离
         case Qt::Key_Plus:
         case Qt::Key_Equal: {
-            glm::vec3 dir = glm::normalize(-pos);
-            pos += dir * 0.5f;
+            glm::vec3 dir = glm::normalize(target - pos);
+            pos += dir * moveSpeed * 2.5f;
             break;
         }
         case Qt::Key_Minus: {
-            glm::vec3 dir = glm::normalize(-pos);
-            pos -= dir * 0.5f;
+            glm::vec3 dir = glm::normalize(target - pos);
+            pos -= dir * moveSpeed * 2.5f;
             break;
         }
 
@@ -381,10 +383,12 @@ void QtViewer::mouseMoveEvent(QMouseEvent* event)
         right = glm::normalize(right);
         glm::vec3 up = glm::cross(right, forward);
 
-        pos -= right * deltaX * m_panSensitivity * 10.0f;
-        pos += up * deltaY * m_panSensitivity * 10.0f;
-        target -= right * deltaX * m_panSensitivity * 10.0f;
-        target += up * deltaY * m_panSensitivity * 10.0f;
+        // 平移步长随视距等比缩放，保持与模型尺度无关的屏幕手感
+        const float panUnit = glm::length(pos - target) * m_panSensitivity;
+        pos -= right * deltaX * panUnit;
+        pos += up * deltaY * panUnit;
+        target -= right * deltaX * panUnit;
+        target += up * deltaY * panUnit;
 
         camera()->setPosition(pos);
         camera()->setTarget(target);
@@ -402,14 +406,25 @@ void QtViewer::wheelEvent(QWheelEvent* event)
         return;
     }
 
-    // 滚轮缩放（沿视线方向移动相机）
-    float delta = static_cast<float>(event->angleDelta().y());
-    glm::vec3 pos = camera()->getPosition();
-    glm::vec3 target = camera()->getTarget();
-    glm::vec3 dir = glm::normalize(target - pos);
+    // 滚轮缩放：按当前视距等比推拉（乘性缩放），与模型尺度无关。
+    // 标准一格 delta=120 拉近 m_zoomSensitivity(12%)；触控板小增量按同一比例平滑生效。
+    // 此前为固定世界步长 delta*0.002，村庄(~10 单位)尚可，而城市模型(~400 单位)
+    // 每格仅移动 0.24 单位，需滚数千格才见变化，表现为"缩放很慢"。
+    const float delta = static_cast<float>(event->angleDelta().y());
+    const glm::vec3 pos = camera()->getPosition();
+    const glm::vec3 target = camera()->getTarget();
+    const glm::vec3 offset = pos - target;
+    const float dist = glm::length(offset);
+    if (dist < 1e-5f)
+    {
+        event->accept();
+        return;
+    }
 
-    pos += dir * delta * m_zoomSensitivity;
-    camera()->setPosition(pos);
+    const float steps = delta / 120.0f;
+    const float factor = std::pow(1.0f - m_zoomSensitivity, steps);
+    const float newDist = glm::max(dist * factor, 1e-3f);
+    camera()->setPosition(target + offset * (newDist / dist));
 
     event->accept();
 }

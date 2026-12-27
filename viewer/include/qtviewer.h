@@ -78,8 +78,10 @@ private:
     int m_mouseButton = -1;
 
     float m_rotationSensitivity = 0.005f;
-    float m_panSensitivity = 0.005f;
-    float m_zoomSensitivity = 0.002f;
+    // 平移步长占当前视距的比例（每像素）；与模型尺度无关，保持恒定屏幕手感
+    float m_panSensitivity = 0.0017f;
+    // 每标准滚轮格（120）拉近/拉远当前视距的比例；乘性缩放对任意尺度模型一致
+    float m_zoomSensitivity = 0.12f;
 
     bool  m_splitDraggingEnabled = false;
     bool  m_draggingSplit = false;

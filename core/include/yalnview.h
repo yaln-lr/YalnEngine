@@ -67,6 +67,8 @@ public:
     void setAxisGizmo(const YalnAxisGizmoConfig& config);
     // 运行期热更新方向光阴影配置（初始化后亦可调用；分辨率变更会重建阴影贴图）
     void setShadowConfig(const YalnShadowConfig& config);
+    // 运行期热更新渲染诊断视图（初始化后亦可调用，下一帧生效）
+    void setDebugView(YalnDebugView view);
 
     // 着色器路径（写进管线配置；默认为运行目录下的 ../shaders/*.spv）
     void setShaderPaths(const std::string& vertPath, const std::string& fragPath)

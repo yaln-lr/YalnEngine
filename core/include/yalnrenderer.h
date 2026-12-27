@@ -28,6 +28,7 @@ struct YALN_CORE_EXPORT YalnFrameUniform {
     alignas(16) YalnGPULight lights[YALN_MAX_LIGHTS];
     alignas(16) glm::mat4 shadowMatrix;  // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
     alignas(16) glm::vec4 shadowParams;  // x=enabled, y=normalBias, z=pcfSpread, w=1/mapSize
+    alignas(16) glm::vec4 debugParams;   // x=YalnDebugView, yzw=诊断扩展参数（保留）
 };
 
 // ============================================================================
@@ -73,6 +74,9 @@ public:
 
     // 运行期更新阴影配置（下一帧生效；分辨率变更时重建阴影贴图）
     void setShadowConfig(const YalnShadowConfig& cfg) override;
+
+    // 运行期切换渲染诊断视图（下一帧生效，无需重建 GPU 资源）
+    void setDebugView(YalnDebugView view) override { m_config.debugView = view; }
 
     // ---- 帧级策略与资源库 ----
     // setFramePipeline 可在 initialize 前保存，也可在 initialize 后热替换。

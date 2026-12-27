@@ -554,6 +554,7 @@ YalnFrameResult YalnRenderer::drawFrame(const IYalnSwapChain&  swapChain,
         shadowCfg.normalBias,
         shadowCfg.pcfSpread,
         1.0f / static_cast<float>(std::max<uint32_t>(1, shadowCfg.mapSize)));
+    ubo.debugParams = glm::vec4(static_cast<float>(m_config.debugView), 0.0f, 0.0f, 0.0f);
 
     m_uniformBuffers[imageIndex].write(&ubo, sizeof(ubo));
 

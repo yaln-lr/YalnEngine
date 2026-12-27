@@ -31,6 +31,7 @@ layout(binding = 0) uniform UniformBufferObject {
     Light lights[8];
     mat4 shadowMatrix;    // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
     vec4 shadowParams;    // x=enabled, y=normalBias, z=pcfSpread, w=1/mapSize
+    vec4 debugParams;     // x=YalnDebugView, yzw=诊断扩展参数（保留）
 } ubo;
 
 // Push Constants - 与 core/include/yalnrendertypes.h 的 YalnMaterialPushConstants 一致

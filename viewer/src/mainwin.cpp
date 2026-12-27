@@ -9,6 +9,7 @@
 
 #include "yalnforwardpipeline.h"
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QComboBox>
 #include <QDialog>
@@ -21,6 +22,7 @@
 #include <QInputDialog>
 #include <QActionGroup>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QSignalBlocker>
 #include <QResizeEvent>
 #include <QElapsedTimer>
@@ -196,6 +198,30 @@ void YalnMainWin::buildUi()
         m_shadowResGroup->addAction(action);
     }
 
+    // 渲染诊断视图：由 core 的 kYalnDebugViewInfos 描述表自动生成，
+    // 与右侧诊断按钮面板共用同一数据源，新增视图无需重复维护菜单代码。
+    QMenu* debugMenu = viewMenu->addMenu(QString::fromUtf8("渲染诊断(&D)"));
+    m_debugViewGroup = new QActionGroup(this);
+    m_debugViewGroup->setExclusive(true);
+    for (const auto& info : kYalnDebugViewInfos)
+    {
+        QAction* action = debugMenu->addAction(QString::fromUtf8(info.label));
+        action->setCheckable(true);
+        action->setChecked(info.view == m_debugView);
+        action->setData(static_cast<int>(info.view));
+        action->setToolTip(QString::fromUtf8(info.hint));
+        if (info.shortcut != nullptr)
+        {
+            action->setShortcut(QKeySequence(info.shortcut));
+        }
+        m_debugViewGroup->addAction(action);
+    }
+
+    QAction* debugPanelAction = viewMenu->addAction(QString::fromUtf8("诊断按钮面板(&P)"));
+    debugPanelAction->setCheckable(true);
+    debugPanelAction->setShortcut(QKeySequence("Alt+P"));
+    debugPanelAction->setObjectName("debugPanelAction");
+
     // ---- 场景菜单 ----
     QMenu* sceneMenu = menuBar->addMenu(QString::fromUtf8("场景(&S)"));
     QAction* loadAction = sceneMenu->addAction(QString::fromUtf8("加载村庄场景"));
@@ -219,6 +245,74 @@ void YalnMainWin::buildUi()
 
     // ---- 右侧分屏属性面板（默认隐藏，开启分屏时显示）----
     buildSplitPanel(this);
+    // ---- 右侧渲染诊断按钮面板（默认隐藏，由视图菜单开启）----
+    buildDebugPanel();
+}
+
+void YalnMainWin::buildDebugPanel()
+{
+    m_debugDock = new QDockWidget(QString::fromUtf8("渲染诊断开关"), this);
+    m_debugDock->setObjectName("debugDock");
+    m_debugDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+
+    QWidget* panel = new QWidget(m_debugDock);
+    QVBoxLayout* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(4);
+
+    auto* viewTitle = new QLabel(QString::fromUtf8("诊断视图（单选，Alt+1~7）"), panel);
+    viewTitle->setStyleSheet("QLabel { color: #666666; }");
+    layout->addWidget(viewTitle);
+
+    m_debugButtonGroup = new QButtonGroup(this);
+    m_debugButtonGroup->setExclusive(true);
+    for (const auto& info : kYalnDebugViewInfos)
+    {
+        auto* button = new QPushButton(QString::fromUtf8(info.label), panel);
+        button->setCheckable(true);
+        button->setChecked(info.view == m_debugView);
+        button->setToolTip(QString::fromUtf8(info.hint));
+        m_debugButtonGroup->addButton(button, static_cast<int>(info.view));
+        layout->addWidget(button);
+    }
+
+    layout->addSpacing(8);
+    auto* switchTitle = new QLabel(QString::fromUtf8("阴影学习对照开关"), panel);
+    switchTitle->setStyleSheet("QLabel { color: #666666; }");
+    layout->addWidget(switchTitle);
+
+    m_shadowToggleButton = new QPushButton(QString::fromUtf8("阴影开关 (&H)"), panel);
+    m_shadowToggleButton->setCheckable(true);
+    m_shadowToggleButton->setChecked(m_shadowConfig.enabled);
+    m_shadowToggleButton->setToolTip(
+        QString::fromUtf8("对比投射阴影开启/关闭（同视图菜单「阴影」）"));
+    layout->addWidget(m_shadowToggleButton);
+
+    m_adaptiveShadowButton = new QPushButton(QString::fromUtf8("自适应阴影范围"), panel);
+    m_adaptiveShadowButton->setCheckable(true);
+    m_adaptiveShadowButton->setChecked(m_adaptiveShadow);
+    m_adaptiveShadowButton->setToolTip(QString::fromUtf8(
+        "关闭后回退固定 orthoExtent=30，可在大模型上复现阴影范围不足导致的影子丢失"));
+    layout->addWidget(m_adaptiveShadowButton);
+
+    m_pauseSunButton = new QPushButton(QString::fromUtf8("暂停太阳旋转"), panel);
+    m_pauseSunButton->setCheckable(true);
+    m_pauseSunButton->setChecked(m_sunPaused);
+    m_pauseSunButton->setToolTip(
+        QString::fromUtf8("冻结太阳角度，便于同一光照方向下比较不同诊断视图"));
+    layout->addWidget(m_pauseSunButton);
+
+    layout->addSpacing(8);
+    m_debugHintLabel = new QLabel(panel);
+    m_debugHintLabel->setWordWrap(true);
+    m_debugHintLabel->setStyleSheet("QLabel { color: #555555; }");
+    layout->addWidget(m_debugHintLabel);
+    layout->addStretch(1);
+
+    m_debugDock->setWidget(panel);
+    addDockWidget(Qt::RightDockWidgetArea, m_debugDock);
+    m_debugDock->hide();
+    updateDebugHint();
 }
 
 void YalnMainWin::buildSplitPanel(QWidget* parent)
@@ -305,6 +399,32 @@ void YalnMainWin::connectSignals()
     connect(m_shadowResGroup, &QActionGroup::triggered,
             this, &YalnMainWin::onShadowResolutionChanged);
 
+    // ---- 渲染诊断：菜单与按钮面板共用同一套状态 ----
+    connect(m_debugViewGroup, &QActionGroup::triggered,
+            this, &YalnMainWin::onDebugViewTriggered);
+    connect(m_debugButtonGroup, QOverload<int>::of(&QButtonGroup::idClicked),
+            this, &YalnMainWin::onDebugViewButtonClicked);
+    QAction* debugPanelAction = findChild<QAction*>("debugPanelAction");
+    connect(debugPanelAction, &QAction::toggled,
+            this, &YalnMainWin::onToggleDebugPanel);
+    // 点击停靠面板自带关闭按钮时同步菜单勾选状态
+    if (m_debugDock != nullptr)
+    {
+        connect(m_debugDock, &QDockWidget::visibilityChanged, this, [debugPanelAction](bool visible) {
+            if (debugPanelAction != nullptr)
+            {
+                QSignalBlocker blocker(debugPanelAction);
+                debugPanelAction->setChecked(visible);
+            }
+        });
+    }
+    connect(m_shadowToggleButton, &QPushButton::toggled,
+            this, &YalnMainWin::onToggleShadow);
+    connect(m_adaptiveShadowButton, &QPushButton::toggled,
+            this, &YalnMainWin::onToggleAdaptiveShadow);
+    connect(m_pauseSunButton, &QPushButton::toggled,
+            this, &YalnMainWin::onTogglePauseSun);
+
     // ---- 分屏对比 ----
     QAction* splitAction = findChild<QAction*>("splitAction");
     connect(splitAction, &QAction::toggled, this, &YalnMainWin::onToggleSplit);
@@ -382,26 +502,7 @@ void YalnMainWin::onConfigureSun()
         return;
     }
 
-    // 递归查找场景树中的太阳平行光节点
-    std::shared_ptr<YalnSunLightNode> sunNode;
-    std::function<void(const std::shared_ptr<YalnNode>&)> findSun =
-        [&](const std::shared_ptr<YalnNode>& node) {
-            if (!node || sunNode)
-            {
-                return;
-            }
-            if (auto sun = std::dynamic_pointer_cast<YalnSunLightNode>(node))
-            {
-                sunNode = std::move(sun);
-                return;
-            }
-            for (const auto& child : node->children())
-            {
-                findSun(child);
-            }
-        };
-    findSun(m_viewer->scene()->root());
-
+    std::shared_ptr<YalnSunLightNode> sunNode = findSunNode();
     if (!sunNode)
     {
         showStatus(QString::fromUtf8("当前场景没有太阳平行光节点"));
@@ -457,7 +558,9 @@ void YalnMainWin::onConfigureSun()
         return;
     }
 
-    sunNode->setPeriod(static_cast<float>(periodSpin->value()));
+    const float newPeriod = static_cast<float>(periodSpin->value());
+    m_sunPeriodBackup = newPeriod > 0.0f ? newPeriod : 60.0f;
+    sunNode->setPeriod(m_sunPaused ? 0.0f : newPeriod);
     sunNode->setRotationDirection(
         static_cast<YalnRotationDirection>(dirCombo->currentData().toInt()));
     sunNode->setRotationAxis(Eigen::Vector3f(
@@ -630,12 +733,68 @@ void YalnMainWin::fitShadowToScene()
 {
     // 阴影正交范围必须覆盖当前模型：村庄跨度 ~10 单位，而导入的城市模型
     // 可达数百单位；固定 orthoExtent=30 会让大模型的绝大部分落在阴影图之外。
+    // 同时保留一份「固定范围」对照配置，便于在诊断面板中复现该问题。
+    // m_shadowConfig 只存基础配置（不叠加诊断偏置覆盖），可安全作为拟合基准。
+    YalnShadowConfig fitted = m_shadowConfig;
     glm::vec3 bMin, bMax;
     if (m_viewer->scene()->worldBounds(bMin, bMax))
     {
-        YalnShadowConfig::fitToBounds(bMin, bMax, m_shadowConfig);
-        m_viewer->setShadowConfig(m_shadowConfig);
+        YalnShadowConfig::fitToBounds(bMin, bMax, fitted);
     }
+    m_fittedShadowConfig = fitted;
+
+    m_fixedShadowConfig = fitted;
+    m_fixedShadowConfig.orthoExtent = 30.0f;
+    m_fixedShadowConfig.focusCenter = glm::vec3(0.0f, 0.0f, 1.0f);
+    m_fixedShadowConfig.normalBias  = 0.02f;
+
+    applyShadowConfig();
+}
+
+void YalnMainWin::applyShadowConfig()
+{
+    // 单一合成入口：extent 模式 + 总开关/分辨率 + 诊断视图的偏置覆盖
+    YalnShadowConfig cfg = m_adaptiveShadow ? m_fittedShadowConfig : m_fixedShadowConfig;
+    cfg.enabled = m_shadowConfig.enabled;
+    cfg.mapSize = m_shadowConfig.mapSize;
+    if (m_debugView == YalnDebugView::ShadowNoBias)
+    {
+        cfg.depthBiasConstant = 0.0f;
+        cfg.depthBiasSlope    = 0.0f;
+    }
+    // 不回写 m_shadowConfig：它只保存用户基础配置，避免诊断偏置覆盖被固化进
+    // m_fittedShadowConfig/m_fixedShadowConfig 的后续拟合（如加载模型时）
+    if (m_viewer != nullptr && m_viewer->isInitialized())
+    {
+        m_viewer->setShadowConfig(cfg);
+    }
+}
+
+std::shared_ptr<YalnSunLightNode> YalnMainWin::findSunNode()
+{
+    if (m_viewer == nullptr || !m_viewer->isInitialized())
+    {
+        return nullptr;
+    }
+    std::shared_ptr<YalnSunLightNode> sunNode;
+    std::function<void(const std::shared_ptr<YalnNode>&)> findSun =
+        [&](const std::shared_ptr<YalnNode>& node) {
+            if (!node || sunNode)
+            {
+                return;
+            }
+            if (auto sun = std::dynamic_pointer_cast<YalnSunLightNode>(node))
+            {
+                sunNode = std::move(sun);
+                return;
+            }
+            for (const auto& child : node->children())
+            {
+                findSun(child);
+            }
+        };
+    findSun(m_viewer->scene()->root());
+    return sunNode;
 }
 
 void YalnMainWin::loadModelFile(const QString& fileName)
@@ -945,10 +1104,21 @@ void YalnMainWin::onAxisGizmoCornerChanged(QAction* action)
 void YalnMainWin::onToggleShadow(bool enabled)
 {
     m_shadowConfig.enabled = enabled;
-    if (m_viewer != nullptr)
+    applyShadowConfig();
+
+    // 同步菜单与诊断面板按钮（避免互相触发）
+    QAction* shadowAction = findChild<QAction*>("shadowAction");
+    if (shadowAction != nullptr)
     {
-        m_viewer->setShadowConfig(m_shadowConfig);
+        QSignalBlocker blocker(shadowAction);
+        shadowAction->setChecked(enabled);
     }
+    if (m_shadowToggleButton != nullptr)
+    {
+        QSignalBlocker blocker(m_shadowToggleButton);
+        m_shadowToggleButton->setChecked(enabled);
+    }
+    updateDebugHint();
     showStatus(enabled ? QString::fromUtf8("阴影已开启")
                        : QString::fromUtf8("阴影已关闭"));
 }
@@ -960,8 +1130,136 @@ void YalnMainWin::onShadowResolutionChanged(QAction* action)
         return;
     }
     m_shadowConfig.mapSize = static_cast<uint32_t>(action->data().toInt());
-    m_viewer->setShadowConfig(m_shadowConfig);
+    applyShadowConfig();
     showStatus(QString::fromUtf8("阴影分辨率: %1 x %1").arg(m_shadowConfig.mapSize));
+}
+
+void YalnMainWin::applyDebugView(YalnDebugView view)
+{
+    m_debugView = view;
+    if (m_viewer != nullptr && m_viewer->isInitialized())
+    {
+        m_viewer->setDebugView(view);
+    }
+    // 「无偏置诊断」需要同时关闭光栅化深度偏置
+    applyShadowConfig();
+
+    // 同步菜单动作与按钮面板
+    const int id = static_cast<int>(view);
+    for (QAction* action : m_debugViewGroup->actions())
+    {
+        if (action->data().toInt() == id)
+        {
+            QSignalBlocker blocker(action);
+            action->setChecked(true);
+        }
+    }
+    for (QAbstractButton* button : m_debugButtonGroup->buttons())
+    {
+        if (m_debugButtonGroup->id(button) == id)
+        {
+            QSignalBlocker blocker(button);
+            button->setChecked(true);
+        }
+    }
+    updateDebugHint();
+
+    for (const auto& info : kYalnDebugViewInfos)
+    {
+        if (info.view == view)
+        {
+            QString msg = QString::fromUtf8("%1：%2").arg(
+                QString::fromUtf8(info.label), QString::fromUtf8(info.hint));
+            if (info.requiresShadow && !m_shadowConfig.enabled)
+            {
+                msg += QString::fromUtf8("（当前阴影已关闭）");
+            }
+            showStatus(msg);
+            break;
+        }
+    }
+}
+
+void YalnMainWin::updateDebugHint()
+{
+    if (m_debugHintLabel == nullptr)
+    {
+        return;
+    }
+    for (const auto& info : kYalnDebugViewInfos)
+    {
+        if (info.view == m_debugView)
+        {
+            QString text = QString::fromUtf8("当前：%1\n%2")
+                .arg(QString::fromUtf8(info.label), QString::fromUtf8(info.hint));
+            if (!m_shadowConfig.enabled)
+            {
+                text += QString::fromUtf8("\n提示：阴影已关闭");
+            }
+            m_debugHintLabel->setText(text);
+            return;
+        }
+    }
+}
+
+void YalnMainWin::onDebugViewTriggered(QAction* action)
+{
+    if (action != nullptr)
+    {
+        applyDebugView(static_cast<YalnDebugView>(action->data().toInt()));
+    }
+}
+
+void YalnMainWin::onDebugViewButtonClicked(int id)
+{
+    applyDebugView(static_cast<YalnDebugView>(id));
+}
+
+void YalnMainWin::onToggleDebugPanel(bool enabled)
+{
+    if (m_debugDock != nullptr)
+    {
+        m_debugDock->setVisible(enabled);
+    }
+}
+
+void YalnMainWin::onToggleAdaptiveShadow(bool enabled)
+{
+    m_adaptiveShadow = enabled;
+    applyShadowConfig();
+    showStatus(enabled ? QString::fromUtf8("自适应阴影范围：按场景包围盒铺满")
+                       : QString::fromUtf8("固定阴影范围：orthoExtent=30（可观察大模型影子丢失）"));
+}
+
+void YalnMainWin::onTogglePauseSun(bool paused)
+{
+    auto sun = findSunNode();
+    if (!sun)
+    {
+        if (m_pauseSunButton != nullptr)
+        {
+            QSignalBlocker blocker(m_pauseSunButton);
+            m_pauseSunButton->setChecked(false);
+        }
+        m_sunPaused = false;
+        showStatus(QString::fromUtf8("当前场景没有太阳灯节点"));
+        return;
+    }
+    m_sunPaused = paused;
+    if (paused)
+    {
+        if (sun->period() > 0.0f)
+        {
+            m_sunPeriodBackup = sun->period();
+        }
+        sun->setPeriod(0.0f);
+    }
+    else
+    {
+        sun->setPeriod(m_sunPeriodBackup > 0.0f ? m_sunPeriodBackup : 60.0f);
+    }
+    showStatus(paused ? QString::fromUtf8("太阳旋转已暂停（便于固定角度对比）")
+                      : QString::fromUtf8("太阳旋转已恢复"));
 }
 
 void YalnMainWin::resizeEvent(QResizeEvent* event)
@@ -1155,6 +1453,31 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
                         break;
                     }
                 }
+            }
+            break;
+        }
+    }
+
+    // --debug-view=<索引或名称>：启动时直接进入指定诊断视图（与菜单/按钮同一入口）
+    for (const QString& arg : args)
+    {
+        if (arg.startsWith("--debug-view="))
+        {
+            const QString value = arg.mid(13);
+            bool matched = false;
+            for (const auto& info : kYalnDebugViewInfos)
+            {
+                const QString name = QString::fromUtf8(info.label);
+                if (value == QString::number(static_cast<int>(info.view)) || value == name)
+                {
+                    applyDebugView(info.view);
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched)
+            {
+                showStatus(QString::fromUtf8("未知诊断视图: %1（可用 0~6 或视图名称）").arg(value));
             }
             break;
         }

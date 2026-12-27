@@ -16,11 +16,14 @@ class YalnPcnMesh;
 class QLabel;
 class QtViewer;
 class QActionGroup;
+class QButtonGroup;
+class QDockWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QComboBox;
 class QPushButton;
 class YalnSplitHandle;
+class YalnSunLightNode;
 
 // ============================================================================
 //  YalnMainWin —— Viewer 的主窗口
@@ -50,6 +53,11 @@ private slots:
     void onAxisGizmoCornerChanged(QAction* action);
     void onToggleShadow(bool enabled);
     void onShadowResolutionChanged(QAction* action);
+    void onDebugViewTriggered(QAction* action);
+    void onDebugViewButtonClicked(int id);
+    void onToggleDebugPanel(bool enabled);
+    void onToggleAdaptiveShadow(bool enabled);
+    void onTogglePauseSun(bool paused);
     void onConfigureSun();
     void onAbout();
     void onQuit();
@@ -60,6 +68,7 @@ protected:
 private:
     void buildUi();
     void buildSplitPanel(QWidget* parent);
+    void buildDebugPanel();
     void connectSignals();
     void applySplitConfig();   // 把当前分屏状态注入帧管线
     void layoutSplitHandle();  // 手柄随容器尺寸/比例重新定位
@@ -70,6 +79,10 @@ private:
     void setupPersistentLighting();    // 在常驻主 root 上创建太阳灯与环境光（只调一次）
     void attachAssetLights(const std::vector<std::shared_ptr<YalnLight>>& lights);
     void fitShadowToScene();           // 按当前场景包围盒自适应阴影正交范围
+    void applyShadowConfig();          // 合成 extent 模式/总开关/分辨率/诊断偏置并下发
+    void applyDebugView(YalnDebugView view);  // 切换诊断视图并同步菜单与按钮
+    void updateDebugHint();            // 在诊断面板显示当前视图说明
+    std::shared_ptr<YalnSunLightNode> findSunNode();  // 递归查找常驻太阳灯
     void showStatus(const QString& text);
 
 private:
@@ -93,7 +106,22 @@ private:
 
     // ---- 方向光阴影 ----
     QActionGroup*   m_shadowResGroup = nullptr;
-    YalnShadowConfig m_shadowConfig;
+    YalnShadowConfig m_shadowConfig;          // 用户基础配置（开关/分辨率/默认偏置）；合成结果由 applyShadowConfig 下发
+    YalnShadowConfig m_fittedShadowConfig;    // 按场景包围盒自适应版本
+    YalnShadowConfig m_fixedShadowConfig;     // 固定 orthoExtent=30 的对照版本
+    bool             m_adaptiveShadow = true; // 自适应范围开关（关闭可复现大模型阴影丢失）
+    bool             m_sunPaused = false;     // 暂停太阳旋转，便于固定角度 A/B 对比
+    float            m_sunPeriodBackup = 60.0f;
+
+    // ---- 渲染诊断开关（菜单与按钮面板共用 kYalnDebugViewInfos 数据源）----
+    QActionGroup*      m_debugViewGroup = nullptr;
+    QButtonGroup*      m_debugButtonGroup = nullptr;
+    QDockWidget*       m_debugDock = nullptr;
+    QLabel*            m_debugHintLabel = nullptr;
+    QPushButton*       m_shadowToggleButton = nullptr;
+    QPushButton*       m_adaptiveShadowButton = nullptr;
+    QPushButton*       m_pauseSunButton = nullptr;
+    YalnDebugView      m_debugView = YalnDebugView::None;
 
     std::unique_ptr<YalnRenderModeController> m_modeController;
 

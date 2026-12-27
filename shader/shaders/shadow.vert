@@ -21,6 +21,7 @@ layout(binding = 0) uniform UniformBufferObject {
     Light lights[8];
     mat4 shadowMatrix;   // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
     vec4 shadowParams;
+    vec4 debugParams;    // x=YalnDebugView, yzw=诊断扩展参数（保留）
 } ubo;
 
 // Push Constants - 与 YalnMaterialPushConstants 一致

@@ -25,6 +25,7 @@ layout(binding = 0) uniform UniformBufferObject {
     Light lights[8];
     mat4 shadowMatrix;    // 光空间 VP（世界 -> 阴影贴图 NDC [0,1]）
     vec4 shadowParams;    // x=enabled, y=normalBias, z=pcfSpread, w=1/mapSize
+    vec4 debugParams;     // x=YalnDebugView, yzw=诊断扩展参数（保留）
 } ubo;
 
 // Push Constants - 与 core/include/yalnrendertypes.h 的 YalnMaterialPushConstants 一致
@@ -43,20 +44,38 @@ layout(binding = 1) uniform sampler2D u_albedo[60];
 // 阴影深度贴图（binding 2）：硬件比较采样器（compareEnable + eLinear => 2x2 PCF）
 layout(binding = 2) uniform sampler2DShadow u_shadowMap;
 
-// 3x3 PCF 阴影因子：返回 [0,1]，1 = 完全受光，0 = 完全在阴影中。
+// 诊断视图 id（与 core/include/yalninterfaces.h 的 YalnDebugView 严格一致）
+const int kDebugNone           = 0;
+const int kDebugShadowVis      = 1;
+const int kDebugShadowCoverage = 2;
+const int kDebugShadowNoBias   = 3;
+const int kDebugShadowHard     = 4;
+const int kDebugWorldNormal    = 5;
+const int kDebugDirectOnly     = 6;
+
+// 片段是否落在光空间阴影贴图覆盖范围内（UV ∈ [0,1] 且深度 ∈ [0,1]）
+bool shadowCovered(vec3 ndc) {
+    vec2 uv = ndc.xy * 0.5 + 0.5;
+    return uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 &&
+           ndc.z >= 0.0 && ndc.z <= 1.0;
+}
+
+// 阴影因子：返回 [0,1]，1 = 完全受光，0 = 完全在阴影中。
 // ndc = shadowMatrix * worldPos 的透视除法结果：xy ∈ [-1,1]（光空间 NDC），z ∈ [0,1]。
-float shadowVisibility(vec3 ndc) {
+// constBias=0 / spread=0 分别对应「无偏置」「硬阴影」诊断模式。
+float shadowVisibility(vec3 ndc, float constBias, float spread) {
     // NDC xy -> 阴影贴图 UV [0,1]；光空间 Y 已按 Vulkan 向下翻转，与贴图 V 方向一致
     vec2 uv = ndc.xy * 0.5 + 0.5;
     // 超出光空间正交范围视为受光（避免阴影贴图边界外出现硬黑边）
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
-        ndc.z < 0.0 || ndc.z > 1.0) {
+    if (!shadowCovered(ndc)) {
         return 1.0;
     }
-    float texel  = ubo.shadowParams.w;   // 1 / mapSize
-    float spread = ubo.shadowParams.z;   // PCF 半径（texel 倍数）
+    float texel = ubo.shadowParams.w;   // 1 / mapSize
     // 常量深度偏置，抑制自阴影条纹；与光栅化 depthBias、normalBias 协同
-    float refZ = ndc.z - 0.0015;
+    float refZ = ndc.z - constBias;
+    if (spread <= 0.0) {
+        return texture(u_shadowMap, vec3(uv, refZ));   // 单次采样：硬阴影
+    }
 
     float sum = 0.0;
     for (int y = -1; y <= 1; ++y) {
@@ -66,6 +85,30 @@ float shadowVisibility(vec3 ndc) {
         }
     }
     return sum / 9.0;
+}
+
+// 诊断视图输出：返回 true 表示由诊断视图接管最终颜色。
+// 新增诊断视图只需在此追加 case；采样参数的变化在 main() 中按 mode 决定。
+bool debugViewOutput(int mode, vec3 normal, vec3 ambientTerm, vec3 litColor,
+                     float visibility, bool covered, out vec3 color) {
+    switch (mode) {
+        case kDebugShadowVis:
+            color = vec3(visibility);
+            return true;
+        case kDebugShadowCoverage:
+            color = covered ? vec3(0.10, 0.85, 0.30) : vec3(0.95, 0.18, 0.18);
+            return true;
+        case kDebugWorldNormal:
+            color = normal * 0.5 + 0.5;
+            return true;
+        case kDebugDirectOnly:
+            color = clamp(litColor - ambientTerm, 0.0, 1.0);
+            return true;
+        default:
+            // kDebugNone / kDebugShadowNoBias / kDebugShadowHard 走正常着色
+            color = litColor;
+            return false;
+    }
 }
 
 // ============================================================================
@@ -85,8 +128,20 @@ void main() {
     // 视线方向（片段 → 相机）
     vec3 V = normalize(ubo.camera_pos.xyz - worldPos);
 
+    // 诊断视图参数：无偏置/硬阴影只改变采样方式，不增加 Pass 或描述符
+    const int   debugView   = int(ubo.debugParams.x + 0.5);
+    const bool  noBias      = (debugView == kDebugShadowNoBias);
+    const float normalBias  = noBias ? 0.0 : ubo.shadowParams.y;
+    const float constBias   = noBias ? 0.0 : 0.0015;
+    const float spread      = (debugView == kDebugShadowHard) ? 0.0 : ubo.shadowParams.z;
+
     // 环境光底色
-    vec3 result = albedo * ubo.ambient.rgb;
+    vec3 ambientTerm = albedo * ubo.ambient.rgb;
+    vec3 result = ambientTerm;
+
+    // 外层 visibility 仅保存「投影平行光的阴影因子」供诊断视图输出，不参与非投影光源衰减
+    float visibility = 1.0;
+    bool  covered    = (ubo.shadowParams.x > 0.5);
 
     for (int i = 0; i < ubo.counts.x && i < 8; ++i) {
         Light L = ubo.lights[i];
@@ -123,13 +178,17 @@ void main() {
             }
         }
 
-        // 仅对投射阴影的平行光（ubo.counts.y 指定）施加阴影衰减
-        float visibility = 1.0;
+        // 仅对投射阴影的平行光（ubo.counts.y 指定）施加阴影衰减；
+        // 每轮用独立局部变量，避免阴影因子泄漏到后续点光/聚光
+        float lightVisibility = 1.0;
         if (ubo.shadowParams.x > 0.5 && i == ubo.counts.y) {
             // 沿法线偏移采样点，抑制斜面上的 shadow acne
-            vec3 samplePos = worldPos + N * ubo.shadowParams.y;
+            vec3 samplePos = worldPos + N * normalBias;
             vec4 sc = ubo.shadowMatrix * vec4(samplePos, 1.0);
-            visibility = shadowVisibility(sc.xyz / sc.w);
+            vec3 ndc = sc.xyz / sc.w;
+            covered    = shadowCovered(ndc);
+            visibility = shadowVisibility(ndc, constBias, spread);
+            lightVisibility = visibility;
         }
 
         // Blinn-Phong：漫反射 + 半程向量高光（强度/指数来自材质参数）
@@ -139,9 +198,12 @@ void main() {
 
         // 高光用固定中性色 × 材质高光强度，避免把贴图色过度提亮
         // 环境光不受阴影影响，仅衰减该光源的直射贡献
-        result += L.color.rgb * intensity * atten * spotF * visibility *
+        result += L.color.rgb * intensity * atten * spotF * lightVisibility *
                   (albedo * diff + vec3(0.30, 0.29, 0.27) * spec * pc.params.y);
     }
 
-    outColor = vec4(result, 1.0);
+    vec3 debugColor;
+    outColor = vec4(debugViewOutput(debugView, N, ambientTerm, result,
+                                    visibility, covered, debugColor)
+                        ? debugColor : result, 1.0);
 }

@@ -200,6 +200,45 @@ struct YALN_CORE_EXPORT YalnShadowConfig
                             YalnShadowConfig& config, float margin = 1.15f);
 };
 
+// ---- 渲染诊断视图（学习/调试开关；运行期热切换，只改片段输出）----
+//  数据通路：YalnRendererConfig::debugView → YalnRenderer → YalnFrameUniform::debugParams.x
+//            → shader.frag 的 debugViewOutput()，不新增渲染 Pass 或描述符资源。
+//  扩展步骤（新增一种诊断视图只需 3 处）：
+//    1. 在此枚举 Count 之前追加一项（数值须与 shader.frag 的 kDebug* 常量一致）；
+//    2. 在 kYalnDebugViewInfos 登记名称/说明/快捷键（Viewer 菜单与按钮自动生成）；
+//    3. 在 shader.frag 的 debugViewOutput() / main() 增加对应分支与采样参数。
+enum class YalnDebugView : uint32_t
+{
+    None = 0,              // 正常 Blinn-Phong + 3x3 PCF 阴影
+    ShadowVisibility,      // 阴影可见性灰度（白=受光，黑=投影；调试阶段使用的灰度输出）
+    ShadowCoverage,        // 光空间覆盖（绿=贴图内，红=越界；复现 orthoExtent 过小）
+    ShadowNoBias,          // 关闭 normalBias、常量偏置与光栅化深度偏置（观察 shadow acne）
+    ShadowHard,            // 关闭 PCF 单次采样（对比硬边与 3x3 PCF 柔化）
+    WorldNormal,           // 世界空间平面法线（理解 normalBias 与 Vulkan Y 翻转）
+    DirectOnly,            // 去掉环境光底色（突出直射光与阴影对比）
+    Count
+};
+
+struct YALN_CORE_EXPORT YalnDebugViewInfo
+{
+    YalnDebugView    view;
+    std::string_view label;
+    std::string_view hint;
+    const char*      shortcut = nullptr;   // nullptr = 无快捷键
+    bool             requiresShadow = false;
+};
+
+// 诊断视图单一描述表：Viewer 的菜单与按钮面板由此自动生成，避免 UI 与枚举失步。
+inline constexpr std::array<YalnDebugViewInfo, 7> kYalnDebugViewInfos = {{
+    { YalnDebugView::None,           "正常渲染",       "Blinn-Phong 光照 + 3x3 PCF 阴影",                      "Alt+1", false },
+    { YalnDebugView::ShadowVisibility, "阴影可见性灰度", "白=受光、黑=在阴影中；显示 3x3 PCF 的最终阴影因子",   "Alt+2", true  },
+    { YalnDebugView::ShadowCoverage,   "光空间覆盖",     "绿=落在阴影贴图范围内，红=越界不受阴影（检验 orthoExtent）", "Alt+3", true },
+    { YalnDebugView::ShadowNoBias,     "无偏置诊断",     "关闭 normalBias/常量/光栅化偏置，观察 shadow acne",  "Alt+4", true  },
+    { YalnDebugView::ShadowHard,       "硬阴影对比",     "单次采样代替 3x3 PCF，对比阴影边缘柔化效果",        "Alt+5", true  },
+    { YalnDebugView::WorldNormal,      "世界法线",       "RGB=世界空间面法线*0.5+0.5（解释 normalBias 方向）", "Alt+6", false },
+    { YalnDebugView::DirectOnly,       "仅直射光",       "去掉环境光底色，直射光与投影对比更直观",            "Alt+7", false },
+}};
+
 // ---- 渲染器配置 ----
 // 约束：maxFramesInFlight ∈ [1, 交换链图像数量]；uniformBinding 须存在于管线描述符绑定
 struct YALN_CORE_EXPORT YalnRendererConfig {
@@ -215,6 +254,8 @@ struct YALN_CORE_EXPORT YalnRendererConfig {
     YalnAxisGizmoConfig axisGizmo;
     // 方向光阴影（运行期可热更新）
     YalnShadowConfig shadow;
+    // 渲染诊断视图（运行期可热更新，默认正常渲染）
+    YalnDebugView debugView = YalnDebugView::None;
 
     static YalnRendererConfig makeDefault() { return {}; }
 };
@@ -599,6 +640,9 @@ public:
 
     // 运行期更新阴影配置（默认空实现，兼容不支持的实现）
     virtual void setShadowConfig(const YalnShadowConfig& /*cfg*/) {}
+
+    // 运行期更新渲染诊断视图（默认空实现，兼容不支持的实现）
+    virtual void setDebugView(YalnDebugView /*view*/) {}
 
     // ---- 纹理扩展点：创建 GPU 纹理（槽位模型，详见 docs/纹理材质系统设计说明.md）----
     // 槽位已满或参数非法返回无效句柄；纹理随渲染器生命周期管理。

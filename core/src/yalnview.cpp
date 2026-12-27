@@ -481,3 +481,12 @@ void YalnView::setShadowConfig(const YalnShadowConfig& config)
         m_renderer->setShadowConfig(config);
     }
 }
+
+void YalnView::setDebugView(YalnDebugView view)
+{
+    m_rendererConfig.debugView = view;
+    if (m_initialized && m_renderer)
+    {
+        m_renderer->setDebugView(view);
+    }
+}

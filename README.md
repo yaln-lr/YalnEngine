@@ -111,7 +111,7 @@ cmake --build build/mingw
 $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 ```
 
-常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--load-model=<path>`（启动即加载 OBJ 模型，配 `--no-fit-camera` 可关闭自动取景）、`--mode=0..4`（切换渲染模式）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
+常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--load-model=<path>`（启动即加载 OBJ 模型，配 `--no-fit-camera` 可关闭自动取景）、`--mode=0..4`（切换渲染模式）、`--debug-view=<0..6|名称>`（启动即进入指定渲染诊断视图）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
 
 ### VS Code
 
@@ -146,6 +146,22 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | `…` → `阴影分辨率` → `1024/2048/4096 x 1024/2048/4096` | 阴影贴图分辨率档位（互斥单选，默认 2048，切换即时重建贴图） |
 
 切换只改 drawable 的主材质句柄与叠加材质列表，不重建 GPU 资源，任意时刻可切、下一帧生效；线框 PSO 带深度偏移并关闭深度写入，避免与实体共面 z-fighting（详见 `docs/Viewer渲染模式与MainWindow重构.md`）。
+
+### 渲染诊断开关（阴影学习）
+
+`View` → `渲染诊断(&D)` 菜单（Alt+1~7）与 `诊断按钮面板(&P)`（Alt+P 打开，右侧停靠）共用 `core/include/yalninterfaces.h` 的 `kYalnDebugViewInfos` 描述表，用于把实现阴影系统时的各项渲染测试变成常驻学习开关：
+
+| 诊断视图 | 说明 |
+|------|------|
+| 正常渲染 (`Alt+1`) | Blinn-Phong + 3x3 PCF 阴影 |
+| 阴影可见性灰度 (`Alt+2`) | 白=受光、黑=投影，显示 3x3 PCF 的最终阴影因子 |
+| 光空间覆盖 (`Alt+3`) | 绿=落在阴影贴图范围内，红=越界不受阴影（检验 `orthoExtent` 是否覆盖模型） |
+| 无偏置诊断 (`Alt+4`) | 关闭 `normalBias`、常量深度偏置与光栅化深度偏置，观察 shadow acne |
+| 硬阴影对比 (`Alt+5`) | 单次采样代替 3x3 PCF，对比阴影边缘柔化 |
+| 世界法线 (`Alt+6`) | `RGB = 世界空间面法线 * 0.5 + 0.5`，解释 `normalBias` 与 Vulkan Y 翻转 |
+| 仅直射光 (`Alt+7`) | 去掉环境光底色，直射光与阴影对比更直观 |
+
+按钮面板还包含三个对照开关：`阴影开关(H)`（与菜单同步）、`自适应阴影范围`（关闭后回退固定 `orthoExtent=30`，可在大模型上复现影子丢失）、`暂停太阳旋转`（冻结太阳角度便于同方向 A/B 对比）。诊断视图经 `YalnRendererConfig::debugView` → `YalnFrameUniform::debugParams.x` 传入 `shader.frag`，只改片段输出，不新增 Pass 或描述符；扩展新视图只需枚举、描述表与 `debugViewOutput()` 三处。
 
 ### 村庄示例场景（viewer）
 

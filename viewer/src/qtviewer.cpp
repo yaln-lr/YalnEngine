@@ -14,6 +14,7 @@
 #include "yalndrawable.h"
 #include "yalnfirstpersoncamera.h"
 #include "yalnmesh.h"
+#include "yalnmeshlibrary.h"
 #include "yalnorthocamera.h"
 #include "yalnorbitcamera.h"
 #include "yalnscene.h"
@@ -38,6 +39,15 @@ QtViewer::QtViewer(QWindow* parent)
     setTitle(QStringLiteral("QtViewer"));
     registerCameras();
     m_frameTimer.start();
+
+    // 编辑系统：核心层完全不依赖 Qt；由本类绑定场景/相机与 GPU 同步回调
+    m_editSystem = std::make_unique<YalnEditSystem>();
+    m_editSystem->setCallbacks(
+        [this](bool gpuRebuild) { requestGpuRebuild(gpuRebuild); },
+        [this]() { emit editStateChanged(); },
+        [this](const std::string& msg) {
+            emit editMessage(QString::fromStdString(msg));
+        });
 }
 
 // ======================== 相机注册表 ========================
@@ -189,6 +199,7 @@ void QtViewer::setWaypointPickMode(bool enabled)
     {
         return;
     }
+    if (enabled && m_editMode) setEditMode(false);   // 编辑模式与路径点捕获互斥
     m_waypointPickMode = enabled;
     setCursor(enabled ? Qt::CrossCursor : Qt::ArrowCursor);
     emit waypointPickModeChanged(enabled);
@@ -232,6 +243,19 @@ bool QtViewer::isManualCameraControlBlocked() const
     return m_pathCamera != nullptr &&
            camera().get() == m_pathCamera &&
            m_pathCamera->isPlaying();
+}
+
+bool QtViewer::isToolConsumingInput() const
+{
+    if (!m_editMode) return false;
+    // 规则：工具/拾取器消费了本次事件后，相机不再消费同一事件。
+    //  - 编辑模式下的左键始终归工具与拾取器（含多边形逐点落点）；
+    //  - 工具处于拖拽状态时，右键/滚轮/键盘漫游也一并让位；
+    //  - 多边形尚未闭合时同样独占输入，避免落点过程误触发相机。
+    if (m_isMousePressed && m_mouseButton == Qt::LeftButton) return true;
+    if (m_editSystem && m_editSystem->isEditing()) return true;
+    if (!m_editPolygon.empty()) return true;
+    return false;
 }
 
 glm::vec3 QtViewer::viewForward() const
@@ -435,6 +459,7 @@ void QtViewer::onFrameTimeout()
         : 0.0f;
     m_lastFrameTime = now;
     updateFrameCamera(dt);
+    if (m_editSystem) bindEditSystem();
 
     // 绘制帧
     drawFrame();
@@ -504,9 +529,55 @@ void QtViewer::keyPressEvent(QKeyEvent* event)
     // 不能依赖 QShortcut：本类 keyPressEvent 会 accept 事件，阻止其向父窗口传播。
     if (event->key() == Qt::Key_Escape)
     {
-        emit escapePressed();
+        if (m_editMode && (m_editSystem && (m_editSystem->isEditing() ||
+                                            !m_editPolygon.empty())))
+        {
+            cancelEditInteraction();
+        }
+        else
+        {
+            emit escapePressed();
+        }
         event->accept();
         return;
+    }
+
+    // ---- 模型编辑快捷键（编辑模式或全局撤销）----
+    if (m_editMode)
+    {
+        if (event->key() == Qt::Key_F2) { setEditMode(false); event->accept(); return; }
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        {
+            finishEditPolygon(); event->accept(); return;
+        }
+        if (event->key() == Qt::Key_Z && event->modifiers().testFlag(Qt::ControlModifier))
+        {
+            if (event->modifiers().testFlag(Qt::ShiftModifier)) redoEdit();
+            else undoEdit();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Y && event->modifiers().testFlag(Qt::ControlModifier))
+        {
+            redoEdit(); event->accept(); return;
+        }
+        if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace)
+        {
+            deleteEditSelection(); event->accept(); return;
+        }
+        if (event->key() >= Qt::Key_1 && event->key() <= Qt::Key_9)
+        {
+            setEditToolByIndex(event->key() - Qt::Key_1);
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_X) { setEditAxisConstraint(YalnEditAxis::X); event->accept(); return; }
+        if (event->key() == Qt::Key_Y) { setEditAxisConstraint(YalnEditAxis::Y); event->accept(); return; }
+        if (event->key() == Qt::Key_Z) { setEditAxisConstraint(YalnEditAxis::Z); event->accept(); return; }
+    }
+    else if (event->key() == Qt::Key_F2)
+    {
+        setEditMode(true); event->accept(); return;
     }
 
     // K：无需打开设置面板，直接把当前相机位置 + 四元数姿态捕获为路径点
@@ -525,6 +596,12 @@ void QtViewer::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    // 工具已消费本次按键时，相机不再消费（编辑快捷键已在前面处理）
+    if (isToolConsumingInput())
+    {
+        event->accept();
+        return;
+    }
     cancelFocusTransition();
     handleKeyInput(event->key(), true);
     event->accept();
@@ -532,13 +609,23 @@ void QtViewer::keyPressEvent(QKeyEvent* event)
 
 void QtViewer::keyReleaseEvent(QKeyEvent* event)
 {
+    if (m_editMode)
+    {
+        const YalnEditAxis keyAxis =
+            event->key() == Qt::Key_X ? YalnEditAxis::X :
+            event->key() == Qt::Key_Y ? YalnEditAxis::Y :
+            event->key() == Qt::Key_Z ? YalnEditAxis::Z : YalnEditAxis::None;
+        if (keyAxis != YalnEditAxis::None && m_editAxis == keyAxis)
+            setEditAxisConstraint(YalnEditAxis::None);
+    }
     handleKeyInput(event->key(), false);
     event->accept();
 }
 
 void QtViewer::handleKeyInput(int key, bool pressed)
 {
-    if (!pressed || !camera() || isManualCameraControlBlocked()) return;
+    if (!pressed || !camera() || isManualCameraControlBlocked() ||
+        isToolConsumingInput()) return;
 
     if (key == Qt::Key_R)
     {
@@ -632,6 +719,13 @@ void QtViewer::mousePressEvent(QMouseEvent* event)
         }
     }
 
+    // 工具正在消费输入时，其它按键也不启动相机操作
+    if (isToolConsumingInput())
+    {
+        event->accept();
+        return;
+    }
+
     cancelFocusTransition();
     m_isMousePressed = true;
     m_mouseButton = event->button();
@@ -639,6 +733,15 @@ void QtViewer::mousePressEvent(QMouseEvent* event)
     m_lastMouseY = static_cast<float>(event->position().y());
     m_pressX = m_lastMouseX;
     m_pressY = m_lastMouseY;
+
+    // 编辑模式：左键交给拾取/工具系统；右键/中键仍可自由操作相机
+    if (m_editMode && event->button() == Qt::LeftButton &&
+        !isManualCameraControlBlocked())
+    {
+        beginEditInteraction(event);
+        event->accept();
+        return;
+    }
     event->accept();
 }
 
@@ -647,6 +750,22 @@ void QtViewer::mouseReleaseEvent(QMouseEvent* event)
     if (m_draggingSplit)
     {
         m_draggingSplit = false;
+        event->accept();
+        return;
+    }
+    // 编辑模式：左键释放结束工具交互（多边形由落点/闭合流程处理）
+    if (m_editMode && m_isMousePressed && m_mouseButton == Qt::LeftButton)
+    {
+        if (m_editPickerShape != YalnPickShape::Polygon)
+            endEditInteraction(event);
+        m_isMousePressed = false;
+        m_mouseButton = -1;
+        event->accept();
+        return;
+    }
+    // 工具仍在拖拽时，释放其它按键也不触发相机逻辑
+    if (isToolConsumingInput())
+    {
         event->accept();
         return;
     }
@@ -682,6 +801,22 @@ void QtViewer::mouseMoveEvent(QMouseEvent* event)
                 emit splitRatioChanged(r);
             }
         }
+        event->accept();
+        return;
+    }
+
+    if (m_editMode && m_isMousePressed && m_mouseButton == Qt::LeftButton)
+    {
+        if (m_editPickerShape != YalnPickShape::Polygon)
+            dragEditInteraction(event);
+        m_lastMouseX = static_cast<float>(event->position().x());
+        m_lastMouseY = static_cast<float>(event->position().y());
+        event->accept();
+        return;
+    }
+    // 工具拖拽期间，鼠标移动绝不传给相机
+    if (isToolConsumingInput())
+    {
         event->accept();
         return;
     }
@@ -787,7 +922,7 @@ void QtViewer::mouseMoveEvent(QMouseEvent* event)
 
 void QtViewer::wheelEvent(QWheelEvent* event)
 {
-    if (!camera() || isManualCameraControlBlocked()) {
+    if (!camera() || isManualCameraControlBlocked() || isToolConsumingInput()) {
         event->accept();
         return;
     }
@@ -1104,6 +1239,12 @@ bool QtViewer::pickFocusPoint(int x, int y, glm::vec3& outPoint)
 
 void QtViewer::mouseDoubleClickEvent(QMouseEvent* event)
 {
+    if (m_editMode)
+    {
+        if (m_editPickerShape == YalnPickShape::Polygon) finishEditPolygon();
+        event->accept();
+        return;
+    }
     if (!m_doubleClickFocus || !camera())
     {
         event->accept();
@@ -1164,4 +1305,261 @@ void QtViewer::mouseDoubleClickEvent(QMouseEvent* event)
         emit focusPointPicked(hit.x, hit.y, hit.z);
     }
     event->accept();
+}
+
+// ======================== 模型编辑系统接入 ========================
+
+void QtViewer::bindEditSystem()
+{
+    if (!m_editSystem) return;
+    m_editSystem->bind(scene(), camera().get(), meshLibrary(),
+                       { static_cast<int>(width()), static_cast<int>(height()) });
+    m_editSystem->setPickerShape(m_editPickerShape);
+    m_editSystem->setTargetMask(m_editTargetMask);
+    m_editSystem->setSnapStep(m_editSnapStep);
+    m_editSystem->setAxisConstraint(m_editAxis);
+}
+
+void QtViewer::requestGpuRebuild(bool gpuRebuild)
+{
+    if (!gpuRebuild || !isInitialized()) return;
+    // 拖拽顶点时按时间节流，避免每个 mouseMove 全量重传所有网格缓冲
+    const qint64 now = m_frameTimer.elapsed();
+    if (m_editSystem && m_editSystem->isEditing() && now - m_lastGpuRebuildMs < 45) return;
+    m_lastGpuRebuildMs = now;
+    rebuildScene();
+}
+
+YalnPickQuery QtViewer::makeEditPickQuery() const
+{
+    YalnPickQuery q;
+    q.region.shape = m_editPickerShape;
+    q.targetMask = m_editTargetMask;
+    q.camera = camera().get();
+    q.viewport = { static_cast<int>(width()), static_cast<int>(height()) };
+    q.scene = scene().get();
+    return q;
+}
+
+YalnEditInput QtViewer::makeEditInput(float x, float y, Qt::KeyboardModifiers mods) const
+{
+    YalnEditInput in;
+    in.shape = m_editPickerShape;
+    in.startPx = m_editDragStart;
+    in.currentPx = { x, y };
+    in.deltaPx = { x - m_editDragStart.x, y - m_editDragStart.y };
+    in.targetMask = m_editTargetMask;
+    in.shift = mods.testFlag(Qt::ShiftModifier);
+    in.ctrl = mods.testFlag(Qt::ControlModifier);
+    in.alt = mods.testFlag(Qt::AltModifier);
+    in.axisConstraint = m_editAxis;
+    in.snapStep = m_editSnapStep;
+    rayFromScreen(static_cast<int>(x), static_cast<int>(y), in.rayOrigin, in.rayDir);
+    return in;
+}
+
+void QtViewer::setEditMode(bool enabled)
+{
+    if (m_editMode == enabled) return;
+    m_editMode = enabled;
+    if (enabled)
+    {
+        if (m_waypointPickMode) setWaypointPickMode(false);
+        setCursor(Qt::CrossCursor);
+        cancelFocusTransition();
+        m_editPolygon.clear();
+    }
+    else
+    {
+        cancelEditInteraction();
+        setCursor(Qt::ArrowCursor);
+    }
+    emit editModeChanged(enabled);
+    emit editStateChanged();
+}
+
+bool QtViewer::setActiveEditTool(const std::string& id)
+{
+    if (!m_editSystem || !m_editSystem->setActiveTool(id)) return false;
+    emit editToolChanged(QString::fromStdString(id));
+    emit editStateChanged();
+    return true;
+}
+
+void QtViewer::setEditToolByIndex(int index)
+{
+    if (!m_editSystem) return;
+    const auto* tool = m_editSystem->tools().toolByIndex(static_cast<std::size_t>(index));
+    if (tool) setActiveEditTool(tool->id());
+}
+
+void QtViewer::setEditPickerShape(YalnPickShape shape)
+{
+    m_editPickerShape = shape;
+    if (shape != YalnPickShape::Polygon) m_editPolygon.clear();
+    if (m_editSystem) m_editSystem->setPickerShape(shape);
+    emit editStateChanged();
+}
+
+void QtViewer::setEditTargetMask(YalnPickElement mask)
+{
+    m_editTargetMask = mask;
+    if (m_editSystem) m_editSystem->setTargetMask(mask);
+    emit editStateChanged();
+}
+
+void QtViewer::setEditAxisConstraint(YalnEditAxis axis)
+{
+    m_editAxis = axis;
+    if (m_editSystem) m_editSystem->setAxisConstraint(axis);
+}
+
+void QtViewer::setEditSnapStep(float step)
+{
+    m_editSnapStep = std::max(0.0f, step);
+    if (m_editSystem) m_editSystem->setSnapStep(m_editSnapStep);
+}
+
+void QtViewer::undoEdit()
+{
+    if (!m_editSystem) return;
+    const std::string label = m_editSystem->commands().undoLabel();
+    if (m_editSystem->undo())
+        emit editMessage(QString::fromStdString("已撤销：" + label));
+}
+
+void QtViewer::redoEdit()
+{
+    if (!m_editSystem) return;
+    const std::string label = m_editSystem->commands().redoLabel();
+    if (m_editSystem->redo())
+        emit editMessage(QString::fromStdString("已重做：" + label));
+}
+
+void QtViewer::deleteEditSelection()
+{
+    if (!m_editSystem) return;
+    bindEditSystem();
+    YalnEditInput in = makeEditInput(0.0f, 0.0f, Qt::NoModifier);
+    const std::string previous = m_editSystem->activeTool()->id();
+    m_editSystem->tools().setActiveTool("delete", m_editSystem->makeContext());
+    m_editSystem->beginEdit(YalnPickResult{}, in);
+    m_editSystem->endEdit(in);
+    m_editSystem->tools().setActiveTool(previous, m_editSystem->makeContext());
+    emit editToolChanged(QString::fromStdString(previous));
+}
+
+void QtViewer::cancelEditInteraction()
+{
+    if (m_editSystem) m_editSystem->cancelEdit();
+    m_editPolygon.clear();
+    m_isMousePressed = false;
+    m_mouseButton = -1;
+    emit editStateChanged();
+}
+
+void QtViewer::finalizeEditRegion(const YalnEditInput& input)
+{
+    if (!m_editSystem) return;
+    YalnPickQuery q = makeEditPickQuery();
+    if (input.shape == YalnPickShape::Rectangle)
+    {
+        q.region = YalnPickRegion::makeRect(input.startPx.x, input.startPx.y,
+                                            input.currentPx.x, input.currentPx.y);
+    }
+    else if (input.shape == YalnPickShape::Polygon && m_editPolygon.size() >= 3)
+    {
+        q.region = YalnPickRegion::makePolygon(m_editPolygon);
+    }
+    else
+    {
+        return;
+    }
+    YalnEditInput finalInput = input;
+    finalInput.rect = q.region.rect;
+    finalInput.polygon = q.region.polygon;
+    finalInput.regionPicks = m_editSystem->pick(q);
+    finalInput.regionComplete = true;
+    m_editSystem->endEdit(finalInput);
+}
+
+void QtViewer::finishEditPolygon()
+{
+    // 双击闭合时最后一次 press 会重复落入同一坐标，去重避免退化边
+    if (m_editPolygon.size() >= 2 &&
+        glm::distance(m_editPolygon.back(), m_editPolygon[m_editPolygon.size() - 2]) < 2.0f)
+    {
+        m_editPolygon.pop_back();
+    }
+    if (!m_editSystem || m_editPolygon.size() < 3)
+    {
+        m_editPolygon.clear();
+        emit editStateChanged();
+        return;
+    }
+    YalnPickQuery q = makeEditPickQuery();
+    q.region = YalnPickRegion::makePolygon(m_editPolygon);
+    const YalnPickResult picks = m_editSystem->pick(q);
+    const glm::vec2 last = m_editPolygon.back();
+    YalnEditInput in = makeEditInput(last.x, last.y, Qt::NoModifier);
+    in.shape = YalnPickShape::Polygon;
+    in.polygon = m_editPolygon;
+    in.regionPicks = picks;
+    in.regionComplete = true;
+    m_editSystem->beginEdit(YalnPickResult{}, in);
+    m_editSystem->endEdit(in);
+    m_editPolygon.clear();
+    emit editStateChanged();
+}
+
+void QtViewer::beginEditInteraction(QMouseEvent* event)
+{
+    if (!m_editSystem || !camera() || !isInitialized()) return;
+    const float x = static_cast<float>(event->position().x());
+    const float y = static_cast<float>(event->position().y());
+    m_editDragStart = { x, y };
+
+    if (m_editPickerShape == YalnPickShape::Polygon)
+    {
+        // 多边形模式：逐次左键落点，Enter / 双击闭合执行拾取
+        m_editPolygon.push_back({ x, y });
+        emit editStateChanged();
+        return;
+    }
+
+    YalnEditInput in = makeEditInput(x, y, event->modifiers());
+    YalnPickResult initial;
+    if (m_editPickerShape == YalnPickShape::Point)
+    {
+        YalnPickQuery q = makeEditPickQuery();
+        q.region = YalnPickRegion::makePoint(x, y, 8.0f);
+        initial = m_editSystem->pick(q);
+    }
+    m_editSystem->beginEdit(initial, in);
+}
+
+void QtViewer::dragEditInteraction(QMouseEvent* event)
+{
+    if (!m_editSystem || !m_editSystem->isEditing()) return;
+    const YalnEditInput in = makeEditInput(
+        static_cast<float>(event->position().x()),
+        static_cast<float>(event->position().y()), event->modifiers());
+    m_editSystem->dragEdit(in);
+}
+
+void QtViewer::endEditInteraction(QMouseEvent* event)
+{
+    if (!m_editSystem) return;
+    const YalnEditInput in = makeEditInput(
+        static_cast<float>(event->position().x()),
+        static_cast<float>(event->position().y()), event->modifiers());
+    if (m_editPickerShape == YalnPickShape::Rectangle)
+    {
+        finalizeEditRegion(in);
+    }
+    else
+    {
+        m_editSystem->endEdit(in);
+    }
+    emit editStateChanged();
 }

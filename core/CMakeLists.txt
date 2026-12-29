@@ -42,6 +42,8 @@ set(YALN_CORE_SRCS
     ./src/yalnshaderprogram.cpp      # 着色器程序（集合 + 组合规则）
     ./src/yalnnode.cpp               # 场景树节点（普通/组/叶子）
     ./src/yalnmesh.cpp
+    ./src/yalnpick.cpp               # 核心拾取系统（点/矩形/多边形 × 点/线/面/体/节点）
+    ./src/yalnedit.cpp               # 核心编辑系统（选择/命令/撤销/工具/门面）
 )
 set(YALN_CORE_HDRS
     ./include/yalnview.h
@@ -87,6 +89,8 @@ set(YALN_CORE_HDRS
     ./include/yalnmeshlibrary.h
     ./include/yalnnode.h
     ./include/yalnmesh.h
+    ./include/yalnpick.h             # 拾取系统接口/区域/命中/注册表
+    ./include/yalnedit.h             # 编辑系统接口/选择/命令/工具/门面
 )
 
 add_library(${PROJECT_NAME} SHARED ${YALN_CORE_SRCS} ${YALN_CORE_HDRS})

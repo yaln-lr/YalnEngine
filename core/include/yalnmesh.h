@@ -66,6 +66,15 @@ public:
     {
         return false;
     }
+
+    // 编辑扩展点：修改单个顶点的局部空间位置（Position 语义为 float3）。
+    // 默认不支持；YalnStaticMesh 按顶点布局写入字节缓冲。
+    // 修改后调用方需通过 YalnView::rebuildScene() 重新上传 GPU 缓冲。
+    virtual bool setVertexPosition([[maybe_unused]] std::uint32_t index,
+                                   [[maybe_unused]] const glm::vec3& position)
+    {
+        return false;
+    }
 };
 
 // ============================================================================
@@ -113,6 +122,8 @@ public:
     // ---- 数据操作 ----
     void clear();
     void calculateBounds(glm::vec3& minBounds, glm::vec3& maxBounds) const;
+    bool setVertexPosition(std::uint32_t index, const glm::vec3& position) override;
+    void setIndices(std::vector<uint32_t> indices) { m_indices = std::move(indices); }
 
     // 变换参数（保持原有公共字段用法）
     glm::vec3 m_position{0.0f, 0.0f, 0.0f};   // 位置偏移

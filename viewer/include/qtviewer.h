@@ -14,6 +14,7 @@
 
 #include "yalnview.h"
 #include "yalnpathcamera.h"
+#include "yalnedit.h"
 
 // 相机注册表条目：UI 菜单由此自动生成，新增相机只需追加一项
 struct YalnCameraEntry
@@ -58,6 +59,11 @@ signals:
     void pathWaypointCaptured(int index);
     // 点选模型捕获路径点模式开关变化
     void waypointPickModeChanged(bool enabled);
+    // 模型编辑系统状态
+    void editModeChanged(bool enabled);
+    void editToolChanged(const QString& id);
+    void editStateChanged();
+    void editMessage(const QString& text);
 
 public slots:
     void onFrameTimeout();
@@ -82,6 +88,8 @@ private:
     void handleKeyInput(int key, bool pressed);
     bool isOrientationDrivenCamera() const;
     bool isManualCameraControlBlocked() const;
+    // 工具已消费本次输入时，相机必须放弃该事件（避免移动模型同时触发漫游）
+    bool isToolConsumingInput() const;
     glm::vec3 viewForward() const;
     void cancelFocusTransition();
     void updateFocusTransition(float dt);
@@ -90,6 +98,14 @@ private:
     void updateFrameCamera(float dt);
     void updateClipPlanes();
     bool rayFromScreen(int x, int y, glm::vec3& origin, glm::vec3& dir) const;
+    void bindEditSystem();
+    void requestGpuRebuild(bool gpuRebuild);
+    YalnPickQuery makeEditPickQuery() const;
+    YalnEditInput makeEditInput(float x, float y, Qt::KeyboardModifiers mods) const;
+    void beginEditInteraction(QMouseEvent* event);
+    void dragEditInteraction(QMouseEvent* event);
+    void endEditInteraction(QMouseEvent* event);
+    void finalizeEditRegion(const YalnEditInput& input);
 
 public:
     // 公共访问方法
@@ -118,6 +134,23 @@ public:
     bool addWaypointFromPick(int x, int y);
     void setFarRenderEnabled(bool enabled);
     void setFarRenderDistance(float distance);
+
+    // ---- 模型编辑系统（拾取器 + 工具 + 选择 + 撤销）----
+    YalnEditSystem* editSystem() const { return m_editSystem.get(); }
+    bool isEditMode() const { return m_editMode; }
+    void setEditMode(bool enabled);
+    bool setActiveEditTool(const std::string& id);
+    void setEditToolByIndex(int index);
+    void setEditPickerShape(YalnPickShape shape);
+    void setEditTargetMask(YalnPickElement mask);
+    void setEditAxisConstraint(YalnEditAxis axis);
+    void setEditSnapStep(float step);
+    void undoEdit();
+    void redoEdit();
+    void deleteEditSelection();
+    void cancelEditInteraction();
+    void finishEditPolygon();
+    int editPolygonPointCount() const { return static_cast<int>(m_editPolygon.size()); }
 
     // 分屏竖线拖动：启用后，鼠标在竖线附近按下会被识别为拖动而非相机旋转
     void setSplitDragging(bool enabled, float ratio = 0.5f);
@@ -170,6 +203,17 @@ private:
         float     endFreeDist = 10.0f;
         bool      orientationDriven = false;
     } m_focusTransition;
+
+    // ---- 模型编辑系统 ----
+    std::unique_ptr<YalnEditSystem> m_editSystem;
+    bool             m_editMode = false;
+    YalnPickShape    m_editPickerShape = YalnPickShape::Point;
+    YalnPickElement  m_editTargetMask  = YalnPickElement::All;
+    YalnEditAxis     m_editAxis = YalnEditAxis::None;
+    float            m_editSnapStep = 0.0f;
+    glm::vec2        m_editDragStart{ 0.0f };
+    std::vector<glm::vec2> m_editPolygon;   // 多边形拾取的已点击顶点
+    qint64           m_lastGpuRebuildMs = 0;
 
     qint64          m_lastFrameTime = 0;
     QElapsedTimer   m_frameTimer;

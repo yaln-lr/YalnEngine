@@ -13,6 +13,7 @@
 
 class YalnMesh;
 class YalnMeshLibrary;
+class YalnNode;
 
 // ============================================================================
 //  YalnDrawable —— 可绘制对象的抽象
@@ -163,6 +164,9 @@ private:
 struct YALN_CORE_EXPORT YalnDrawableInstance {
     std::shared_ptr<YalnDrawable> drawable;
     glm::mat4                     world{ 1.0f };
+    // 拥有该绘制项的节点（弱回指，避免与场景树形成引用环）；
+    // 供拾取/编辑系统把实例映射回场景图节点。未由 YalnNode 收集时为空。
+    std::weak_ptr<YalnNode>       node;
 };
 
 #endif // YALN_DRAWABLE_H

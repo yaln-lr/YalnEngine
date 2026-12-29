@@ -159,6 +159,9 @@ void YalnMainWin::buildUi()
     // 相机切换 + 路径漫游设置：由 QtViewer::cameras() 注册表自动生成
     buildCameraMenu(viewMenu);
 
+    // 模型编辑菜单：由 YalnEditSystem 工具注册表自动生成
+    buildEditMenu(menuBar);
+
     // 分屏对比开关：点击后在渲染区添加可拖动竖线
     QAction* splitAction = viewMenu->addAction(QString::fromUtf8("分屏对比(&C)"));
     splitAction->setCheckable(true);
@@ -276,6 +279,8 @@ void YalnMainWin::buildUi()
     buildDebugPanel();
     // ---- 右侧路径漫游相机设置面板（默认隐藏）----
     buildPathCameraPanel();
+    // ---- 左侧模型编辑工具面板（默认隐藏）----
+    buildEditPanel();
 }
 
 namespace
@@ -1191,6 +1196,54 @@ void YalnMainWin::connectSignals()
     connect(m_viewer, &QtViewer::errorOccurred, this, [this](const QString& error) {
         showStatus(QString("Error: %1").arg(error));
     });
+
+    // ---- 模型编辑系统 ----
+    QAction* editModeAction = findChild<QAction*>("editModeAction");
+    QAction* editPanelAction = findChild<QAction*>("editPanelAction");
+    connect(editModeAction, &QAction::toggled, this, &YalnMainWin::onToggleEditMode);
+    connect(m_editModeButton, &QPushButton::toggled, this, &YalnMainWin::onToggleEditMode);
+    connect(m_editToolActionGroup, &QActionGroup::triggered, this, [this](QAction* action) {
+        m_viewer->setActiveEditTool(action->data().toString().toStdString());
+        refreshEditUi();
+    });
+    connect(m_editToolGroup, QOverload<int>::of(&QButtonGroup::idClicked),
+            this, &YalnMainWin::onEditToolTriggered);
+    connect(m_editPickerGroup, QOverload<int>::of(&QButtonGroup::idClicked),
+            this, &YalnMainWin::onEditPickerTriggered);
+    for (QCheckBox* check : m_editTargetChecks)
+    {
+        connect(check, &QCheckBox::toggled, this, &YalnMainWin::onEditTargetChanged);
+    }
+    connect(m_editSnapSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double value) {
+                m_viewer->setEditSnapStep(static_cast<float>(value));
+            });
+    connect(m_editUndoButton, &QPushButton::clicked, m_viewer, &QtViewer::undoEdit);
+    connect(m_editRedoButton, &QPushButton::clicked, m_viewer, &QtViewer::redoEdit);
+    connect(m_editDeleteButton, &QPushButton::clicked, m_viewer, &QtViewer::deleteEditSelection);
+    connect(m_editCancelButton, &QPushButton::clicked, m_viewer, &QtViewer::cancelEditInteraction);
+    connect(findChild<QAction*>("editUndoAction"), &QAction::triggered,
+            m_viewer, &QtViewer::undoEdit);
+    connect(findChild<QAction*>("editRedoAction"), &QAction::triggered,
+            m_viewer, &QtViewer::redoEdit);
+    connect(findChild<QAction*>("editDeleteAction"), &QAction::triggered,
+            m_viewer, &QtViewer::deleteEditSelection);
+    connect(editPanelAction, &QAction::toggled, m_editDock, &QDockWidget::setVisible);
+    connect(m_editDock, &QDockWidget::visibilityChanged, this, [editPanelAction](bool visible) {
+        if (editPanelAction != nullptr)
+        {
+            QSignalBlocker blocker(editPanelAction);
+            editPanelAction->setChecked(visible);
+        }
+    });
+    connect(m_viewer, &QtViewer::editModeChanged,
+            this, &YalnMainWin::onToggleEditMode);
+    connect(m_viewer, &QtViewer::editToolChanged,
+            this, &YalnMainWin::refreshEditUi);
+    connect(m_viewer, &QtViewer::editStateChanged,
+            this, &YalnMainWin::onEditStateChanged);
+    connect(m_viewer, &QtViewer::editMessage,
+            this, &YalnMainWin::onEditMessage);
 }
 
 void YalnMainWin::onQuit()
@@ -1525,6 +1578,7 @@ void YalnMainWin::loadModelFile(const QString& fileName)
 
     // 只清模型场景子根 + 网格库，保留主 root 上的太阳灯等常驻节点
     m_viewer->clearModelScene();
+    m_viewer->editSystem()->clearHistory();
     YalnMeshLibrary* meshes = m_viewer->meshLibrary();
     if (meshes == nullptr)
     {
@@ -1608,6 +1662,7 @@ void YalnMainWin::onLoadVillage()
     // 只清模型场景（waitIdle + 释放旧 GPU 缓冲），保留主 root 常驻灯光；
     // 随后清空网格库——此刻旧模型树已销毁，不存在仍引用旧网格的绘制项。
     m_viewer->clearModelScene();
+    m_viewer->editSystem()->clearHistory();
 
     YalnMeshLibrary* meshes = m_viewer->meshLibrary();
     if (meshes == nullptr)
@@ -2262,6 +2317,292 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
         }
     }
 
+    // ---- 模型编辑 UI 初始状态 ----
+    refreshEditUi();
+
     m_viewer->startRenderLoop();
     return true;
+}
+
+// ============================================================================
+//  模型编辑系统菜单 / 面板（完全数据驱动，新增工具/拾取器自动出现）
+// ============================================================================
+
+void YalnMainWin::buildEditMenu(QMenuBar* menuBar)
+{
+    QMenu* editMenu = menuBar->addMenu(QString::fromUtf8("编辑(&E)"));
+    QAction* modeAction = editMenu->addAction(QString::fromUtf8("启用模型编辑(&M)"));
+    modeAction->setCheckable(true);
+    modeAction->setShortcut(QKeySequence("F2"));
+    modeAction->setObjectName("editModeAction");
+
+    QMenu* toolMenu = editMenu->addMenu(QString::fromUtf8("编辑工具"));
+    m_editToolActionGroup = new QActionGroup(this);
+    m_editToolActionGroup->setExclusive(true);
+    const auto& tools = m_viewer->editSystem()->tools().tools();
+    for (std::size_t i = 0; i < tools.size(); ++i)
+    {
+        const auto* tool = tools[i].get();
+        QAction* action = toolMenu->addAction(QString::fromUtf8(tool->name().c_str()));
+        action->setCheckable(true);
+        action->setChecked(tool->id() == m_viewer->editSystem()->activeTool()->id());
+        action->setData(QString::fromStdString(tool->id()));
+        action->setToolTip(QString::fromUtf8(tool->hint().c_str()));
+        m_editToolActionGroup->addAction(action);
+    }
+
+    editMenu->addSeparator();
+    QAction* undoAction = editMenu->addAction(QString::fromUtf8("撤销(&U)"));
+    undoAction->setObjectName("editUndoAction");
+    QAction* redoAction = editMenu->addAction(QString::fromUtf8("重做(&D)"));
+    redoAction->setObjectName("editRedoAction");
+    QAction* deleteAction = editMenu->addAction(QString::fromUtf8("删除所选"));
+    deleteAction->setObjectName("editDeleteAction");
+
+    editMenu->addSeparator();
+    QAction* panelAction = editMenu->addAction(QString::fromUtf8("模型编辑面板(&P)"));
+    panelAction->setCheckable(true);
+    panelAction->setObjectName("editPanelAction");
+}
+
+void YalnMainWin::buildEditPanel()
+{
+    m_editDock = new QDockWidget(QString::fromUtf8("模型编辑 · 工具"), this);
+    m_editDock->setObjectName("editDock");
+    m_editDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+
+    QWidget* panel = new QWidget(m_editDock);
+    QVBoxLayout* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(6);
+
+    m_editModeButton = new QPushButton(QString::fromUtf8("启用模型编辑 (F2)"), panel);
+    m_editModeButton->setCheckable(true);
+    layout->addWidget(m_editModeButton);
+
+    // ---- 拾取器（点 / 矩形 / 多边形）----
+    QGroupBox* pickerBox = new QGroupBox(QString::fromUtf8("拾取器"), panel);
+    QHBoxLayout* pickerRow = new QHBoxLayout(pickerBox);
+    pickerRow->setContentsMargins(6, 4, 6, 4);
+    m_editPickerGroup = new QButtonGroup(this);
+    const auto& pickers = m_viewer->editSystem()->pickers().pickers();
+    for (std::size_t i = 0; i < pickers.size(); ++i)
+    {
+        auto* button = new QPushButton(QString::fromUtf8(pickers[i]->name().c_str()), pickerBox);
+        button->setCheckable(true);
+        button->setChecked(i == 0);
+        m_editPickerGroup->setId(button, static_cast<int>(i));
+        pickerRow->addWidget(button);
+    }
+    layout->addWidget(pickerBox);
+
+    // ---- 工具网格（由注册表生成）----
+    QGroupBox* toolBox = new QGroupBox(QString::fromUtf8("编辑工具"), panel);
+    QGridLayout* toolGrid = new QGridLayout(toolBox);
+    toolGrid->setContentsMargins(6, 4, 6, 4);
+    toolGrid->setSpacing(4);
+    m_editToolGroup = new QButtonGroup(this);
+    const auto& tools = m_viewer->editSystem()->tools().tools();
+    for (std::size_t i = 0; i < tools.size(); ++i)
+    {
+        const auto* tool = tools[i].get();
+        auto* button = new QPushButton(QString::fromUtf8(tool->name().c_str()), toolBox);
+        button->setCheckable(true);
+        button->setToolTip(QString::fromUtf8(tool->hint().c_str()));
+        button->setChecked(tool->id() == m_viewer->editSystem()->activeTool()->id());
+        m_editToolGroup->setId(button, static_cast<int>(i));
+        toolGrid->addWidget(button, static_cast<int>(i / 3), static_cast<int>(i % 3));
+    }
+    layout->addWidget(toolBox);
+
+    // ---- 可拾取元素（点/线/面/体/节点）----
+    QGroupBox* targetBox = new QGroupBox(QString::fromUtf8("拾取数据"), panel);
+    QHBoxLayout* targetRow = new QHBoxLayout(targetBox);
+    targetRow->setContentsMargins(6, 4, 6, 4);
+    const char* names[5] = { "点", "线", "面", "体", "节点" };
+    for (int i = 0; i < 5; ++i)
+    {
+        m_editTargetChecks[i] = new QCheckBox(QString::fromUtf8(names[i]), targetBox);
+        m_editTargetChecks[i]->setChecked(true);
+        targetRow->addWidget(m_editTargetChecks[i]);
+    }
+    layout->addWidget(targetBox);
+
+    QHBoxLayout* snapRow = new QHBoxLayout();
+    snapRow->addWidget(new QLabel(QString::fromUtf8("吸附步长（0=关闭）"), panel));
+    m_editSnapSpin = new QDoubleSpinBox(panel);
+    m_editSnapSpin->setRange(0.0, 100.0);
+    m_editSnapSpin->setSingleStep(0.1);
+    m_editSnapSpin->setDecimals(2);
+    snapRow->addWidget(m_editSnapSpin);
+    layout->addLayout(snapRow);
+
+    QHBoxLayout* actionRow = new QHBoxLayout();
+    m_editUndoButton = new QPushButton(QString::fromUtf8("撤销"), panel);
+    m_editRedoButton = new QPushButton(QString::fromUtf8("重做"), panel);
+    m_editDeleteButton = new QPushButton(QString::fromUtf8("删除所选"), panel);
+    m_editCancelButton = new QPushButton(QString::fromUtf8("取消"), panel);
+    actionRow->addWidget(m_editUndoButton);
+    actionRow->addWidget(m_editRedoButton);
+    actionRow->addWidget(m_editDeleteButton);
+    actionRow->addWidget(m_editCancelButton);
+    layout->addLayout(actionRow);
+
+    m_editToolHintLabel = new QLabel(panel);
+    m_editToolHintLabel->setWordWrap(true);
+    m_editToolHintLabel->setStyleSheet("QLabel { color: #a9d6ff; }");
+    layout->addWidget(m_editToolHintLabel);
+
+    m_editSelectionLabel = new QLabel(QString::fromUtf8("未选择"), panel);
+    m_editSelectionLabel->setWordWrap(true);
+    layout->addWidget(m_editSelectionLabel);
+
+    addDockWidget(Qt::LeftDockWidgetArea, m_editDock);
+    m_editDock->hide();
+}
+
+void YalnMainWin::refreshEditUi()
+{
+    if (m_updatingEditUi || m_viewer == nullptr || m_viewer->editSystem() == nullptr) return;
+    m_updatingEditUi = true;
+
+    auto* sys = m_viewer->editSystem();
+    const bool enabled = m_viewer->isEditMode();
+    if (m_editModeButton)
+    {
+        QSignalBlocker blocker(m_editModeButton);
+        m_editModeButton->setChecked(enabled);
+    }
+    if (QAction* action = findChild<QAction*>("editModeAction"))
+    {
+        QSignalBlocker blocker(action);
+        action->setChecked(enabled);
+    }
+
+    const std::string activeId = sys->activeTool() ? sys->activeTool()->id() : std::string();
+    if (m_editToolActionGroup)
+    {
+        for (QAction* action : m_editToolActionGroup->actions())
+        {
+            QSignalBlocker blocker(action);
+            action->setChecked(action->data().toString().toStdString() == activeId);
+        }
+    }
+    if (m_editToolGroup)
+    {
+        for (QAbstractButton* button : m_editToolGroup->buttons())
+        {
+            const auto* tool = sys->tools().toolByIndex(
+                static_cast<std::size_t>(m_editToolGroup->id(button)));
+            QSignalBlocker blocker(button);
+            button->setChecked(tool != nullptr && tool->id() == activeId);
+        }
+    }
+    if (m_editPickerGroup)
+    {
+        const auto& pickers = sys->pickers().pickers();
+        for (QAbstractButton* button : m_editPickerGroup->buttons())
+        {
+            const std::size_t idx = static_cast<std::size_t>(m_editPickerGroup->id(button));
+            QSignalBlocker blocker(button);
+            button->setChecked(idx < pickers.size() && pickers[idx]->shape() == sys->pickerShape());
+        }
+    }
+
+    const bool canUndo = sys->commands().canUndo();
+    const bool canRedo = sys->commands().canRedo();
+    const QString undoText = canUndo
+        ? QString::fromUtf8("撤销：%1").arg(QString::fromStdString(sys->commands().undoLabel()))
+        : QString::fromUtf8("撤销");
+    const QString redoText = canRedo
+        ? QString::fromUtf8("重做：%1").arg(QString::fromStdString(sys->commands().redoLabel()))
+        : QString::fromUtf8("重做");
+    if (m_editUndoButton)
+    {
+        m_editUndoButton->setEnabled(canUndo);
+        m_editUndoButton->setText(undoText);
+    }
+    if (m_editRedoButton)
+    {
+        m_editRedoButton->setEnabled(canRedo);
+        m_editRedoButton->setText(redoText);
+    }
+    if (QAction* undoAction = findChild<QAction*>("editUndoAction"))
+    {
+        undoAction->setEnabled(canUndo);
+        undoAction->setText(undoText);
+    }
+    if (QAction* redoAction = findChild<QAction*>("editRedoAction"))
+    {
+        redoAction->setEnabled(canRedo);
+        redoAction->setText(redoText);
+    }
+
+    if (m_editToolHintLabel && sys->activeTool())
+    {
+        m_editToolHintLabel->setText(QString::fromUtf8(sys->activeTool()->hint().c_str()));
+    }
+    if (m_editSelectionLabel)
+    {
+        QString text = QString::fromStdString(sys->selection().describe());
+        const int polyPts = m_viewer->editPolygonPointCount();
+        if (polyPts > 0)
+        {
+            text += QString::fromUtf8("  |  多边形：%1 个顶点，Enter/双击闭合").arg(polyPts);
+        }
+        m_editSelectionLabel->setText(text);
+    }
+
+    m_updatingEditUi = false;
+}
+
+void YalnMainWin::onToggleEditMode(bool enabled)
+{
+    m_viewer->setEditMode(enabled);
+    refreshEditUi();
+    showStatus(enabled
+        ? QString::fromUtf8("模型编辑已开启：左键使用工具，右键/滚轮仍可操作相机，F2 退出")
+        : QString::fromUtf8("模型编辑已关闭"));
+}
+
+void YalnMainWin::onEditToolTriggered(int id)
+{
+    m_viewer->setEditToolByIndex(id);
+    refreshEditUi();
+}
+
+void YalnMainWin::onEditPickerTriggered(int id)
+{
+    const auto& pickers = m_viewer->editSystem()->pickers().pickers();
+    if (id >= 0 && static_cast<std::size_t>(id) < pickers.size())
+    {
+        m_viewer->setEditPickerShape(pickers[static_cast<std::size_t>(id)]->shape());
+    }
+    refreshEditUi();
+}
+
+void YalnMainWin::onEditTargetChanged()
+{
+    YalnPickElement mask = YalnPickElement::None;
+    if (m_editTargetChecks[0] && m_editTargetChecks[0]->isChecked())
+        mask = mask | YalnPickElement::Vertex;
+    if (m_editTargetChecks[1] && m_editTargetChecks[1]->isChecked())
+        mask = mask | YalnPickElement::Edge;
+    if (m_editTargetChecks[2] && m_editTargetChecks[2]->isChecked())
+        mask = mask | YalnPickElement::Face;
+    if (m_editTargetChecks[3] && m_editTargetChecks[3]->isChecked())
+        mask = mask | YalnPickElement::Volume;
+    if (m_editTargetChecks[4] && m_editTargetChecks[4]->isChecked())
+        mask = mask | YalnPickElement::Node;
+    m_viewer->setEditTargetMask(mask);
+}
+
+void YalnMainWin::onEditStateChanged()
+{
+    refreshEditUi();
+}
+
+void YalnMainWin::onEditMessage(const QString& text)
+{
+    showStatus(text);
 }

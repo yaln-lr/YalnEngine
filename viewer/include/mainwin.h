@@ -68,6 +68,12 @@ private slots:
     void onToggleFarRender(bool enabled);
     void onToggleDoubleClickFocus(bool enabled);
     void onPathPlaybackChanged(bool playing);
+    void onToggleEditMode(bool enabled);
+    void onEditToolTriggered(int id);
+    void onEditPickerTriggered(int id);
+    void onEditTargetChanged();
+    void onEditStateChanged();
+    void onEditMessage(const QString& text);
     void onConfigureSun();
     void onAbout();
     void onQuit();
@@ -81,6 +87,9 @@ private:
     void buildDebugPanel();
     void buildCameraMenu(QMenu* viewMenu);  // 由 QtViewer::cameras() 自动生成相机切换菜单
     void buildPathCameraPanel();       // 路径漫游相机设置停靠面板
+    void buildEditMenu(QMenuBar* menuBar); // 由 YalnEditSystem 注册表生成编辑菜单
+    void buildEditPanel();             // 模型编辑工具停靠面板
+    void refreshEditUi();
     void refreshPathWaypointList();
     void refreshPathSettings();
     void updatePathStatus();
@@ -162,6 +171,23 @@ private:
     QDoubleSpinBox*    m_angVelSpins[4] = {};   // w, x, y, z（每秒旋转增量四元数）
     QLabel*            m_pathStatusLabel = nullptr;
     bool               m_updatingPathUi = false;
+
+    // ---- 模型编辑系统 UI（工具/拾取器按钮由注册表自动生成）----
+    QActionGroup*      m_editModeActionGroup = nullptr;
+    QActionGroup*      m_editToolActionGroup = nullptr;
+    QDockWidget*       m_editDock = nullptr;
+    QPushButton*       m_editModeButton = nullptr;
+    QButtonGroup*      m_editToolGroup = nullptr;
+    QButtonGroup*      m_editPickerGroup = nullptr;
+    QCheckBox*         m_editTargetChecks[5] = {};
+    QDoubleSpinBox*    m_editSnapSpin = nullptr;
+    QPushButton*       m_editUndoButton = nullptr;
+    QPushButton*       m_editRedoButton = nullptr;
+    QPushButton*       m_editDeleteButton = nullptr;
+    QPushButton*       m_editCancelButton = nullptr;
+    QLabel*            m_editToolHintLabel = nullptr;
+    QLabel*            m_editSelectionLabel = nullptr;
+    bool               m_updatingEditUi = false;
 
     std::unique_ptr<YalnRenderModeController> m_modeController;
 

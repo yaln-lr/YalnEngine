@@ -68,6 +68,20 @@ bool YalnStaticMesh::getLocalBounds(glm::vec3& minBounds, glm::vec3& maxBounds) 
     return true;
 }
 
+bool YalnStaticMesh::setVertexPosition(std::uint32_t index, const glm::vec3& position) {
+    const auto* posElem = m_layout->find(YalnVertexSemantic::Position);
+    if (index >= m_vertexCount || posElem == nullptr ||
+        posElem->format != vk::Format::eR32G32B32Sfloat ||
+        m_vertexStride < posElem->offset + sizeof(glm::vec3))
+    {
+        return false;
+    }
+    std::byte* dst = m_vertexBytes.data() + static_cast<std::size_t>(index) * m_vertexStride
+                   + posElem->offset;
+    std::memcpy(dst, &position, sizeof(glm::vec3));
+    return true;
+}
+
 // ==================== YalnCube ====================
 
 // 立方体构造函数

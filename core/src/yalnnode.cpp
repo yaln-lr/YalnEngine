@@ -147,7 +147,9 @@ void YalnNode::collectInstances(std::vector<YalnDrawableInstance>& out) const
     {
         if (drawable->visible() && drawable->mesh() != nullptr)
         {
-            out.push_back({ drawable, m_worldMatrix * drawable->localMatrix() });
+            out.push_back({ drawable,
+                            m_worldMatrix * drawable->localMatrix(),
+                            const_cast<YalnNode*>(this)->weak_from_this() });
         }
     }
     for (const auto& child : m_children)
@@ -241,7 +243,9 @@ void YalnSwitchNode::collectInstances(std::vector<YalnDrawableInstance>& out) co
     {
         if (drawable->visible() && drawable->mesh() != nullptr)
         {
-            out.push_back({ drawable, m_worldMatrix * drawable->localMatrix() });
+            out.push_back({ drawable,
+                            m_worldMatrix * drawable->localMatrix(),
+                            const_cast<YalnSwitchNode*>(this)->weak_from_this() });
         }
     }
 

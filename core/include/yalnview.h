@@ -69,6 +69,13 @@ public:
     void setShadowConfig(const YalnShadowConfig& config);
     // 运行期热更新渲染诊断视图（初始化后亦可调用，下一帧生效）
     void setDebugView(YalnDebugView view);
+    // 远距跳过渲染：相机到视点距离超过阈值时只清屏、不提交场景绘制项
+    // threshold <= 0 表示自动阈值（场景包围球半径 × 20，且不小于 100）
+    void setFarRenderEnabled(bool enabled) { m_farRenderEnabled = enabled; }
+    bool isFarRenderEnabled() const { return m_farRenderEnabled; }
+    void setFarRenderDistance(float distance) { m_farRenderDistance = std::max(0.0f, distance); }
+    float farRenderDistance() const { return m_farRenderDistance; }
+    bool isFarRenderSkipped() const { return m_farRenderSkipped; }
 
     // 着色器路径（写进管线配置；默认为运行目录下的 ../shaders/*.spv）
     void setShaderPaths(const std::string& vertPath, const std::string& fragPath)
@@ -208,6 +215,11 @@ private:
 
     YalnCameraPtr m_camera_ptr = nullptr;
     bool          m_initialized = false;
+
+    // 远距跳过渲染（缩放拉远到阈值外时省去场景绘制）
+    bool  m_farRenderEnabled  = false;
+    float m_farRenderDistance = 0.0f;
+    bool  m_farRenderSkipped  = false;
 
     std::string m_lastError;
 };

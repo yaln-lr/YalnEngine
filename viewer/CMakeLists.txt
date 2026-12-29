@@ -39,6 +39,7 @@ set(VIEWER_SOURCES
     src/yalnmodematerial.cpp
     src/yalnrendermodecontroller.cpp
     src/yalnpcnmesh.cpp
+    src/yalnpathio.cpp
 )
 
 set(VIEWER_HEADERS
@@ -52,6 +53,7 @@ set(VIEWER_HEADERS
     include/yalnmodematerial.h
     include/yalnrendermodecontroller.h
     include/yalnpcnmesh.h
+    include/yalnpathio.h
 )
 
 # 创建可执行文件

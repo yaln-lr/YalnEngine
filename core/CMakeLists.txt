@@ -37,6 +37,7 @@ set(YALN_CORE_SRCS
     ./src/yalnorthocamera.cpp        # 正交投影相机
     ./src/yalnorbitcamera.cpp        # 轨道环绕相机
     ./src/yalnfirstpersoncamera.cpp  # 第一人称飞行相机
+    ./src/yalnpathcamera.cpp         # 路径点漫游相机（四元数姿态）
     ./src/yalnshader.cpp             # 单着色器（SPIR-V 加载）
     ./src/yalnshaderprogram.cpp      # 着色器程序（集合 + 组合规则）
     ./src/yalnnode.cpp               # 场景树节点（普通/组/叶子）
@@ -76,6 +77,7 @@ set(YALN_CORE_HDRS
     ./include/yalnorthocamera.h
     ./include/yalnorbitcamera.h
     ./include/yalnfirstpersoncamera.h
+    ./include/yalnpathcamera.h       # 路径点漫游相机
     ./include/yalnshader.h
     ./include/yalnshaderprogram.h
     ./include/yalninterfaces.h

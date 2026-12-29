@@ -45,6 +45,8 @@ public:
     float getRight() const  { return m_right; }
     float getBottom() const { return m_bottom; }
     float getTop() const    { return m_top; }
+    float getNear() const   { return m_near; }
+    float getFar() const    { return m_far; }
 
     // 覆写保持 public：与接口 YalnCamera 的访问级别一致
     virtual glm::mat4 getProjectionMatrix() override;

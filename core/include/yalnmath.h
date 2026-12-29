@@ -20,6 +20,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
+
 // ---- 朝向统一类型 ----
 using YalnQuat = Eigen::Quaternionf;
 
@@ -76,6 +78,51 @@ inline glm::mat4 toGlmTRS(const Eigen::Vector3f&    position,
     t.rotate(orientation);          // R（四元数，无万向死锁）
     t.scale(scale);                 // S
     return toGlm(t.matrix());
+}
+
+// ---- 朝向统一约定（第一人称 / 路径漫游 / 路径点共用）----
+// local +X = 视线方向，local +Y = 上方向，local +Z = cross(forward, up) = 右方向。
+// yaw 绕世界 +Z（左乘，水平转向），pitch 绕本地 +Z 右轴（右乘，抬头为正）。
+// 由此构造的基底天然正交，任意俯仰无万向死锁、不引入 roll。
+inline Eigen::Quaternionf lookAtOrientation(
+    const glm::vec3& lookForward,
+    const glm::vec3& upHint = glm::vec3(0.0f, 0.0f, 1.0f))
+{
+    const glm::vec3 x = glm::normalize(lookForward);
+    glm::vec3 u = upHint - x * glm::dot(upHint, x);
+    if (glm::length(u) < 1e-5f)
+    {
+        const glm::vec3 fallback = (std::abs(x.z) < 0.9f)
+            ? glm::vec3(0.0f, 0.0f, 1.0f)
+            : glm::vec3(0.0f, 1.0f, 0.0f);
+        u = fallback - x * glm::dot(fallback, x);
+    }
+    const glm::vec3 y = glm::normalize(u);
+    const glm::vec3 z = glm::cross(x, y);
+
+    Eigen::Matrix3f rot;
+    rot.col(0) = toEigen(x);
+    rot.col(1) = toEigen(y);
+    rot.col(2) = toEigen(z);
+    return Eigen::Quaternionf(rot).normalized();
+}
+
+inline Eigen::Quaternionf rotateViewOrientation(const Eigen::Quaternionf& q,
+                                                float yawDelta,
+                                                float pitchDelta)
+{
+    Eigen::Quaternionf out = q.normalized();
+    if (yawDelta != 0.0f)
+    {
+        out = (Eigen::Quaternionf(Eigen::AngleAxisf(yawDelta, Eigen::Vector3f::UnitZ())) *
+               out).normalized();
+    }
+    if (pitchDelta != 0.0f)
+    {
+        out = (out * Eigen::Quaternionf(Eigen::AngleAxisf(pitchDelta, Eigen::Vector3f::UnitZ())))
+                  .normalized();
+    }
+    return out;
 }
 
 // ---- 便捷构造 ----

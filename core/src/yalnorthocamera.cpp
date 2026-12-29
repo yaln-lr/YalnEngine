@@ -37,5 +37,10 @@ glm::mat4 YalnOrthoCamera::getProjectionMatrix()
 {
     glm::mat4 mat = glm::ortho(m_left, m_right, m_bottom, m_top, m_near, m_far);
     mat[1][1] *= -1; // Vulkan Y轴向下
+    // glm::ortho 默认把深度映射到 OpenGL 的 [-1,1]（near→-1, far→+1），
+    // 而 Vulkan NDC 深度为 [0,1]；不改写 z 行会让近处一半场景被近平面裁掉。
+    // view 空间 z_view ∈ [-near,-far]，令 z_ndc = (-z_view - near)/(far - near)。
+    mat[2][2] = -1.0f / (m_far - m_near);
+    mat[3][2] = -m_near / (m_far - m_near);
     return mat;
 }

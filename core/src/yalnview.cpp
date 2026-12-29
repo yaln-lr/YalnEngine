@@ -3,6 +3,7 @@
 #include "../include/yalnview.h"
 #include "../include/yalnframe.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -389,9 +390,40 @@ void YalnView::drawFrame()
     {
         return;
     }
-    m_scene->update(m_camera_ptr->getPosition());
-    m_renderWorld.buildFrame(*m_scene, m_camera_ptr.get());
-    input.drawItems = &m_renderWorld.drawItems();
+
+    // 远距跳过渲染：仍照常 acquire/present，但提交空绘制列表（只清屏）
+    m_farRenderSkipped = false;
+    std::vector<YalnDrawItem> emptyDrawItems;
+    if (m_farRenderEnabled)
+    {
+        const float dist = glm::length(m_camera_ptr->getPosition() -
+                                       m_camera_ptr->getTarget());
+        float threshold = m_farRenderDistance;
+        if (threshold <= 0.0f)
+        {
+            glm::vec3 bMin, bMax;
+            if (m_scene->worldBounds(bMin, bMax))
+            {
+                threshold = std::max(100.0f, glm::length(bMax - bMin) * 10.0f);
+            }
+            else
+            {
+                threshold = 1000.0f;
+            }
+        }
+        if (dist > threshold)
+        {
+            m_farRenderSkipped = true;
+        }
+    }
+    if (!m_farRenderSkipped)
+    {
+        m_scene->update(m_camera_ptr->getPosition());
+        m_renderWorld.buildFrame(*m_scene, m_camera_ptr.get());
+    }
+    input.drawItems = m_farRenderSkipped
+        ? static_cast<const std::vector<YalnDrawItem>*>(&emptyDrawItems)
+        : &m_renderWorld.drawItems();
     input.lights    = &m_scene->lights();
     input.camera    = m_camera_ptr.get();
 

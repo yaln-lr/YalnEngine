@@ -6,17 +6,23 @@
 #include "../include/yalnrendermodecontroller.h"
 #include "../include/yalnmodelloader.h"
 #include "../include/yalnobjloader.h"
+#include "../include/yalnpathcamera.h"
+#include "../include/yalnpathio.h"
 
 #include "yalnforwardpipeline.h"
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QListWidget>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QInputDialog>
@@ -43,11 +49,14 @@
 #include "yalndrawable.h"
 #include "yalnlight.h"
 #include "yalnnode.h"
+#include "yalnorthocamera.h"
 #include "yalnpcnmesh.h"
 #include "yalnperspectivecamera.h"
 #include "yalnrendertypes.h"
 #include "yalnshaderprogram.h"
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -147,6 +156,9 @@ void YalnMainWin::buildUi()
         m_modeGroup->addAction(action);
     }
 
+    // 相机切换 + 路径漫游设置：由 QtViewer::cameras() 注册表自动生成
+    buildCameraMenu(viewMenu);
+
     // 分屏对比开关：点击后在渲染区添加可拖动竖线
     QAction* splitAction = viewMenu->addAction(QString::fromUtf8("分屏对比(&C)"));
     splitAction->setCheckable(true);
@@ -218,6 +230,7 @@ void YalnMainWin::buildUi()
     }
 
     QAction* debugPanelAction = viewMenu->addAction(QString::fromUtf8("诊断按钮面板(&P)"));
+    debugPanelAction->setObjectName("debugPanelAction");
     debugPanelAction->setCheckable(true);
     debugPanelAction->setShortcut(QKeySequence("Alt+P"));
     debugPanelAction->setObjectName("debugPanelAction");
@@ -243,10 +256,422 @@ void YalnMainWin::buildUi()
 
     resetAction->setObjectName("resetAction");
 
+    // ---- 相机漫游辅助开关 ----
+    QAction* farRenderAction = viewMenu->addAction(QString::fromUtf8("远距跳过渲染"));
+    farRenderAction->setCheckable(true);
+    farRenderAction->setToolTip(QString::fromUtf8(
+        "缩小到场景尺度约 10 倍以外时跳过场景绘制，只清屏"));
+    farRenderAction->setObjectName("farRenderAction");
+
+    QAction* doubleClickFocusAction = viewMenu->addAction(QString::fromUtf8("双击模型设视点"));
+    doubleClickFocusAction->setCheckable(true);
+    doubleClickFocusAction->setChecked(true);
+    doubleClickFocusAction->setToolTip(QString::fromUtf8(
+        "双击模型表面，把相机旋转中心移到命中点"));
+    doubleClickFocusAction->setObjectName("doubleClickFocusAction");
+
     // ---- 右侧分屏属性面板（默认隐藏，开启分屏时显示）----
     buildSplitPanel(this);
     // ---- 右侧渲染诊断按钮面板（默认隐藏，由视图菜单开启）----
     buildDebugPanel();
+    // ---- 右侧路径漫游相机设置面板（默认隐藏）----
+    buildPathCameraPanel();
+}
+
+namespace
+{
+QDoubleSpinBox* makePathSpin(QWidget* parent, double minVal, double maxVal,
+                             double step, int decimals)
+{
+    auto* spin = new QDoubleSpinBox(parent);
+    spin->setRange(minVal, maxVal);
+    spin->setSingleStep(step);
+    spin->setDecimals(decimals);
+    spin->setMinimumWidth(72);
+    return spin;
+}
+
+QString formatWaypoint(const YalnPathWaypoint& wp, std::size_t index)
+{
+    return QString("#%1  pos(%2, %3, %4)  q(%5, %6, %7, %8)%9")
+        .arg(static_cast<int>(index))
+        .arg(wp.position.x, 0, 'f', 1)
+        .arg(wp.position.y, 0, 'f', 1)
+        .arg(wp.position.z, 0, 'f', 1)
+        .arg(wp.orientation.w(), 0, 'f', 2)
+        .arg(wp.orientation.x(), 0, 'f', 2)
+        .arg(wp.orientation.y(), 0, 'f', 2)
+        .arg(wp.orientation.z(), 0, 'f', 2)
+        .arg(wp.speed > 0.0f
+             ? QString::fromUtf8("  v=%1").arg(wp.speed, 0, 'f', 1)
+             : QString());
+}
+}  // namespace
+
+void YalnMainWin::buildCameraMenu(QMenu* viewMenu)
+{
+    // 相机菜单完全由 QtViewer::cameras() 注册表生成；新增相机只需在
+    // QtViewer::registerCameras() 追加一项，此处与切换逻辑零改动。
+    QMenu* cameraMenu = viewMenu->addMenu(QString::fromUtf8("相机(&V)"));
+    m_cameraGroup = new QActionGroup(this);
+    m_cameraGroup->setExclusive(true);
+    const auto& cameras = m_viewer->cameras();
+    for (int i = 0; i < static_cast<int>(cameras.size()); ++i)
+    {
+        QAction* action = cameraMenu->addAction(QString::fromUtf8(cameras[i].name.data()));
+        action->setCheckable(true);
+        action->setChecked(i == m_viewer->activeCameraIndex());
+        action->setData(i);
+        if (i < 9)
+        {
+            action->setShortcut(QKeySequence(QString("Ctrl+%1").arg(i + 1)));
+        }
+        m_cameraGroup->addAction(action);
+    }
+    cameraMenu->addSeparator();
+    QAction* pathPanelAction = cameraMenu->addAction(QString::fromUtf8("路径相机设置(&W)"));
+    pathPanelAction->setCheckable(true);
+    pathPanelAction->setObjectName("pathPanelAction");
+}
+
+void YalnMainWin::buildPathCameraPanel()
+{
+    m_pathDock = new QDockWidget(QString::fromUtf8("路径漫游相机 · 设置"), this);
+    m_pathDock->setObjectName("pathDock");
+    m_pathDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+
+    QWidget* panel = new QWidget(m_pathDock);
+    QVBoxLayout* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(6);
+
+    // ---- 播放控制 ----
+    QHBoxLayout* playRow = new QHBoxLayout();
+    m_pathPlayButton = new QPushButton(QString::fromUtf8("播放"), panel);
+    m_pathResetButton = new QPushButton(QString::fromUtf8("回到起点"), panel);
+    m_pathLoopCheck = new QCheckBox(QString::fromUtf8("循环"), panel);
+    m_pathLoopCheck->setChecked(true);
+    playRow->addWidget(m_pathPlayButton);
+    playRow->addWidget(m_pathResetButton);
+    playRow->addWidget(m_pathLoopCheck);
+    layout->addLayout(playRow);
+
+    m_pathStatusLabel = new QLabel(panel);
+    m_pathStatusLabel->setWordWrap(true);
+    m_pathStatusLabel->setStyleSheet("QLabel { color: #555555; }");
+    layout->addWidget(m_pathStatusLabel);
+
+    // ---- 线速度 / 姿态角速度 / 四元数角速度 ----
+    QGroupBox* speedBox = new QGroupBox(QString::fromUtf8("速度与角速度（四元数）"), panel);
+    QGridLayout* speedGrid = new QGridLayout(speedBox);
+    speedGrid->setContentsMargins(6, 6, 6, 6);
+    speedGrid->setSpacing(4);
+
+    speedGrid->addWidget(new QLabel(QString::fromUtf8("线速度 (单位/秒)"), speedBox), 0, 0);
+    m_pathLinearSpeedSpin = makePathSpin(speedBox, 0.0, 100000.0, 0.5, 2);
+    speedGrid->addWidget(m_pathLinearSpeedSpin, 0, 1, 1, 3);
+
+    speedGrid->addWidget(new QLabel(QString::fromUtf8("姿态角速度 (°/秒)"), speedBox), 1, 0);
+    m_pathAngularSpeedSpin = makePathSpin(speedBox, 0.0, 720.0, 5.0, 1);
+    speedGrid->addWidget(m_pathAngularSpeedSpin, 1, 1, 1, 3);
+
+    speedGrid->addWidget(new QLabel(QString::fromUtf8("角速度四元数 (每秒增量)"), speedBox), 2, 0, 1, 4);
+    const char* compNames[4] = { "w", "x", "y", "z" };
+    for (int c = 0; c < 4; ++c)
+    {
+        speedGrid->addWidget(new QLabel(compNames[c], speedBox), 3, c);
+        m_angVelSpins[c] = makePathSpin(speedBox, -1.0, 1.0, 0.05, 3);
+        speedGrid->addWidget(m_angVelSpins[c], 4, c);
+    }
+    m_angVelSpins[0]->setValue(1.0);
+
+    QHBoxLayout* spinPresets = new QHBoxLayout();
+    auto* identitySpinBtn = new QPushButton(QString::fromUtf8("无自旋 (1,0,0,0)"), speedBox);
+    auto* zSpinBtn = new QPushButton(QString::fromUtf8("绕Z轴 90°/秒"), speedBox);
+    spinPresets->addWidget(identitySpinBtn);
+    spinPresets->addWidget(zSpinBtn);
+    speedGrid->addLayout(spinPresets, 5, 0, 1, 4);
+    layout->addWidget(speedBox);
+
+    connect(identitySpinBtn, &QPushButton::clicked, this, [this]() {
+        m_angVelSpins[0]->setValue(1.0);
+        m_angVelSpins[1]->setValue(0.0);
+        m_angVelSpins[2]->setValue(0.0);
+        m_angVelSpins[3]->setValue(0.0);
+    });
+    connect(zSpinBtn, &QPushButton::clicked, this, [this]() {
+        const double half = std::sqrt(0.5);
+        m_angVelSpins[0]->setValue(half);
+        m_angVelSpins[1]->setValue(0.0);
+        m_angVelSpins[2]->setValue(0.0);
+        m_angVelSpins[3]->setValue(half);
+    });
+
+    // ---- 路径点列表与增删改 ----
+    QGroupBox* wpBox = new QGroupBox(QString::fromUtf8("路径点（按列表顺序漫游）"), panel);
+    QVBoxLayout* wpLayout = new QVBoxLayout(wpBox);
+    wpLayout->setContentsMargins(6, 6, 6, 6);
+    wpLayout->setSpacing(4);
+
+    m_waypointList = new QListWidget(wpBox);
+    m_waypointList->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_waypointList->setMinimumHeight(140);
+    wpLayout->addWidget(m_waypointList);
+
+    QGridLayout* wpButtons = new QGridLayout();
+    wpButtons->setSpacing(4);
+    m_pathCaptureButton = new QPushButton(QString::fromUtf8("+ 捕获当前视角 (K)"), wpBox);
+    m_pathCaptureButton->setToolTip(QString::fromUtf8(
+        "把当前相机位置与四元数姿态追加为路径点；在渲染区按 K 可直接捕获"));
+    m_pathPickButton = new QPushButton(QString::fromUtf8("点选模型添加 (P)"), wpBox);
+    m_pathPickButton->setCheckable(true);
+    m_pathPickButton->setToolTip(QString::fromUtf8(
+        "开启后左键点选模型表面即可在该点生成路径点（姿态沿接近方向）；拖拽仍可旋转视角，按 P 退出"));
+    m_pathInsertButton  = new QPushButton(QString::fromUtf8("插入"), wpBox);
+    m_pathEditButton    = new QPushButton(QString::fromUtf8("编辑..."), wpBox);
+    m_pathRemoveButton  = new QPushButton(QString::fromUtf8("删除"), wpBox);
+    m_pathUpButton      = new QPushButton(QString::fromUtf8("上移"), wpBox);
+    m_pathDownButton    = new QPushButton(QString::fromUtf8("下移"), wpBox);
+    m_pathClearButton   = new QPushButton(QString::fromUtf8("清空"), wpBox);
+    wpButtons->addWidget(m_pathCaptureButton, 0, 0, 1, 2);
+    wpButtons->addWidget(m_pathPickButton,    0, 2, 1, 2);
+    wpButtons->addWidget(m_pathInsertButton,  1, 0);
+    wpButtons->addWidget(m_pathEditButton,    1, 1);
+    wpButtons->addWidget(m_pathRemoveButton,  1, 2);
+    wpButtons->addWidget(m_pathClearButton,   1, 3);
+    wpButtons->addWidget(m_pathUpButton,      2, 0);
+    wpButtons->addWidget(m_pathDownButton,    2, 1);
+    m_pathImportButton = new QPushButton(QString::fromUtf8("导入路径..."), wpBox);
+    m_pathExportButton = new QPushButton(QString::fromUtf8("导出路径..."), wpBox);
+    m_pathImportButton->setToolTip(QString::fromUtf8("导入 JSON 路径文件（路径点 + 速度与四元数配置）"));
+    m_pathExportButton->setToolTip(QString::fromUtf8("把当前路径点与参数导出为 JSON 文件"));
+    wpButtons->addWidget(m_pathImportButton,  3, 0, 1, 2);
+    wpButtons->addWidget(m_pathExportButton,  3, 2, 1, 2);
+    wpLayout->addLayout(wpButtons);
+
+    auto* hint = new QLabel(QString::fromUtf8(
+        "提示：按 K 捕获当前视角，或按 P 开启点选模式后左键点击模型表面添加路径点；"
+        "双击列表项可编辑，双击模型表面可平滑运镜到新视点。"
+        "至少两个路径点才能播放，姿态用四元数表示，段间按最短弧 SLERP 插值。"), wpBox);
+    hint->setWordWrap(true);
+    hint->setStyleSheet("QLabel { color: #666666; }");
+    wpLayout->addWidget(hint);
+    layout->addWidget(wpBox);
+    layout->addStretch(1);
+
+    m_pathDock->setWidget(panel);
+    addDockWidget(Qt::RightDockWidgetArea, m_pathDock);
+    m_pathDock->hide();
+
+    refreshPathSettings();
+    refreshPathWaypointList();
+    updatePathStatus();
+}
+
+void YalnMainWin::refreshPathWaypointList()
+{
+    YalnPathCamera* path = m_viewer != nullptr ? m_viewer->pathCamera() : nullptr;
+    if (path == nullptr || m_waypointList == nullptr)
+    {
+        return;
+    }
+    QSignalBlocker blocker(m_waypointList);
+    m_waypointList->clear();
+    const auto& wps = path->waypoints();
+    for (std::size_t i = 0; i < wps.size(); ++i)
+    {
+        m_waypointList->addItem(formatWaypoint(wps[i], i));
+    }
+    if (!wps.empty())
+    {
+        m_waypointList->setCurrentRow(0);
+    }
+    const bool hasAny = !wps.empty();
+    const bool hasSel = m_waypointList->currentRow() >= 0;
+    m_pathInsertButton->setEnabled(true);
+    m_pathEditButton->setEnabled(hasSel);
+    m_pathRemoveButton->setEnabled(hasSel);
+    m_pathUpButton->setEnabled(hasSel && m_waypointList->currentRow() > 0);
+    m_pathDownButton->setEnabled(hasSel &&
+        m_waypointList->currentRow() < static_cast<int>(wps.size()) - 1);
+    m_pathClearButton->setEnabled(hasAny);
+    updatePathStatus();
+}
+
+void YalnMainWin::refreshPathSettings()
+{
+    YalnPathCamera* path = m_viewer != nullptr ? m_viewer->pathCamera() : nullptr;
+    if (path == nullptr || m_pathLinearSpeedSpin == nullptr)
+    {
+        return;
+    }
+    m_updatingPathUi = true;
+    QSignalBlocker b1(m_pathLinearSpeedSpin);
+    QSignalBlocker b2(m_pathAngularSpeedSpin);
+    QSignalBlocker b3(m_pathLoopCheck);
+    m_pathLinearSpeedSpin->setValue(static_cast<double>(path->linearSpeed()));
+    m_pathAngularSpeedSpin->setValue(static_cast<double>(path->angularSpeedDeg()));
+    m_pathLoopCheck->setChecked(path->isLooping());
+    const YalnQuat& q = path->angularVelocityQuat();
+    m_angVelSpins[0]->setValue(q.w());
+    m_angVelSpins[1]->setValue(q.x());
+    m_angVelSpins[2]->setValue(q.y());
+    m_angVelSpins[3]->setValue(q.z());
+    m_updatingPathUi = false;
+}
+
+void YalnMainWin::updatePathStatus()
+{
+    YalnPathCamera* path = m_viewer != nullptr ? m_viewer->pathCamera() : nullptr;
+    if (path == nullptr || m_pathStatusLabel == nullptr)
+    {
+        return;
+    }
+    const std::size_t count = path->waypointCount();
+    if (count == 0)
+    {
+        m_pathStatusLabel->setText(QString::fromUtf8("路径点: 0（请捕获当前视角添加）"));
+        return;
+    }
+    const std::size_t seg = std::min(path->currentSegment(), count - 1);
+    const int percent = static_cast<int>(path->segmentT() * 100.0f);
+    m_pathStatusLabel->setText(
+        QString::fromUtf8("路径点: %1 | 当前段: %2→%3 | 进度: %4% | %5")
+            .arg(static_cast<int>(count))
+            .arg(static_cast<int>(seg))
+            .arg(static_cast<int>(std::min(seg + 1, count - 1)))
+            .arg(percent)
+            .arg(path->isPlaying() ? QString::fromUtf8("播放中")
+                                   : QString::fromUtf8("已暂停")));
+}
+
+void YalnMainWin::importPathFile(const QString& filePath)
+{
+    YalnPathCamera* path = m_viewer != nullptr ? m_viewer->pathCamera() : nullptr;
+    if (path == nullptr)
+    {
+        return;
+    }
+    YalnPathDocument doc;
+    QString error;
+    if (!YalnPathIO::loadFile(filePath, doc, &error))
+    {
+        QMessageBox::warning(this, QString::fromUtf8("导入路径失败"), error);
+        return;
+    }
+    m_viewer->setPathPlaying(false);
+    path->clearWaypoints();
+    for (const auto& wp : doc.waypoints)
+    {
+        path->addWaypoint(wp);
+    }
+    path->setLinearSpeed(doc.linearSpeed);
+    path->setAngularSpeed(doc.angularSpeedDeg);
+    path->setAngularVelocityQuat(doc.angularVelocity);
+    path->setLooping(doc.looping);
+    refreshPathSettings();
+    refreshPathWaypointList();
+    showStatus(QString::fromUtf8("已导入路径：%1（%2 个路径点）")
+                   .arg(filePath)
+                   .arg(static_cast<int>(doc.waypoints.size())));
+}
+
+void YalnMainWin::showWaypointDialog(std::size_t index, bool insertMode)
+{
+    YalnPathCamera* path = m_viewer != nullptr ? m_viewer->pathCamera() : nullptr;
+    if (path == nullptr)
+    {
+        return;
+    }
+    const auto& wps = path->waypoints();
+    if (!insertMode && index >= wps.size())
+    {
+        return;
+    }
+    const YalnPathWaypoint initial = insertMode ? YalnPathWaypoint{} : wps[index];
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(insertMode
+        ? QString::fromUtf8("插入路径点")
+        : QString::fromUtf8("编辑路径点 #%1").arg(static_cast<int>(index)));
+    auto* form = new QFormLayout(&dialog);
+
+    auto* px = makePathSpin(&dialog, -1e6, 1e6, 0.5, 2);
+    auto* py = makePathSpin(&dialog, -1e6, 1e6, 0.5, 2);
+    auto* pz = makePathSpin(&dialog, -1e6, 1e6, 0.5, 2);
+    px->setValue(initial.position.x);
+    py->setValue(initial.position.y);
+    pz->setValue(initial.position.z);
+    QHBoxLayout* posRow = new QHBoxLayout();
+    posRow->addWidget(px); posRow->addWidget(py); posRow->addWidget(pz);
+    form->addRow(QString::fromUtf8("位置 (x, y, z)"), posRow);
+
+    auto* qw = makePathSpin(&dialog, -1.0, 1.0, 0.01, 4);
+    auto* qx = makePathSpin(&dialog, -1.0, 1.0, 0.01, 4);
+    auto* qy = makePathSpin(&dialog, -1.0, 1.0, 0.01, 4);
+    auto* qz = makePathSpin(&dialog, -1.0, 1.0, 0.01, 4);
+    qw->setValue(initial.orientation.w());
+    qx->setValue(initial.orientation.x());
+    qy->setValue(initial.orientation.y());
+    qz->setValue(initial.orientation.z());
+    QHBoxLayout* quatRow = new QHBoxLayout();
+    quatRow->addWidget(qw); quatRow->addWidget(qx);
+    quatRow->addWidget(qy); quatRow->addWidget(qz);
+    form->addRow(QString::fromUtf8("姿态四元数 (w, x, y, z)"), quatRow);
+
+    auto* speed = makePathSpin(&dialog, 0.0, 100000.0, 0.5, 2);
+    speed->setValue(static_cast<double>(initial.speed));
+    form->addRow(QString::fromUtf8("段速度覆盖 (0=全局)"), speed);
+
+    auto* captureBtn = new QPushButton(QString::fromUtf8("从当前视角捕获位置与姿态"), &dialog);
+    form->addRow(captureBtn);
+    connect(captureBtn, &QPushButton::clicked, this, [this, px, py, pz, qw, qx, qy, qz]() {
+        const YalnPathWaypoint wp = m_viewer->captureCurrentWaypoint();
+        px->setValue(wp.position.x);
+        py->setValue(wp.position.y);
+        pz->setValue(wp.position.z);
+        qw->setValue(wp.orientation.w());
+        qx->setValue(wp.orientation.x());
+        qy->setValue(wp.orientation.y());
+        qz->setValue(wp.orientation.z());
+    });
+
+    auto* buttons = new QDialogButtonBox(
+        QDialogButtonBox::Ok | QDialogButtonBox::Cancel, Qt::Horizontal, &dialog);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    if (dialog.exec() != QDialog::Accepted)
+    {
+        return;
+    }
+    YalnPathWaypoint wp;
+    wp.position = glm::vec3(static_cast<float>(px->value()),
+                            static_cast<float>(py->value()),
+                            static_cast<float>(pz->value()));
+    wp.orientation = YalnQuat(static_cast<float>(qw->value()),
+                              static_cast<float>(qx->value()),
+                              static_cast<float>(qy->value()),
+                              static_cast<float>(qz->value()));
+    if (wp.orientation.norm() < 1e-4f)
+    {
+        QMessageBox::warning(this, QString::fromUtf8("无效四元数"),
+                             QString::fromUtf8("姿态四元数模长接近 0，已取消保存。"));
+        return;
+    }
+    wp.orientation.normalize();
+    wp.speed = static_cast<float>(speed->value());
+
+    if (insertMode)
+    {
+        path->insertWaypoint(index, wp);
+    }
+    else
+    {
+        path->setWaypoint(index, wp);
+    }
+    refreshPathWaypointList();
 }
 
 void YalnMainWin::buildDebugPanel()
@@ -425,6 +850,280 @@ void YalnMainWin::connectSignals()
     connect(m_pauseSunButton, &QPushButton::toggled,
             this, &YalnMainWin::onTogglePauseSun);
 
+    // ---- 相机切换与路径漫游设置 ----
+    connect(m_cameraGroup, &QActionGroup::triggered,
+            this, &YalnMainWin::onCameraTriggered);
+    connect(m_viewer, &QtViewer::cameraChanged, this, [this](int index) {
+        for (QAction* action : m_cameraGroup->actions())
+        {
+            if (action->data().toInt() == index)
+            {
+                QSignalBlocker blocker(action);
+                action->setChecked(true);
+            }
+        }
+        refreshPathSettings();
+        updatePathStatus();
+        for (const auto& entry : m_viewer->cameras())
+        {
+            if (static_cast<int>(&entry - m_viewer->cameras().data()) == index)
+            {
+                showStatus(QString::fromUtf8("已切换相机：%1")
+                               .arg(QString::fromUtf8(entry.name.data())));
+                break;
+            }
+        }
+    });
+    connect(m_viewer, &QtViewer::focusPointPicked, this,
+            [this](float x, float y, float z) {
+                showStatus(QString::fromUtf8("相机视点已设为 (%1, %2, %3)")
+                               .arg(x, 0, 'f', 2).arg(y, 0, 'f', 2).arg(z, 0, 'f', 2));
+            });
+    connect(m_viewer, &QtViewer::pathPlaybackChanged,
+            this, &YalnMainWin::onPathPlaybackChanged);
+
+    QAction* pathPanelAction = findChild<QAction*>("pathPanelAction");
+    connect(pathPanelAction, &QAction::toggled,
+            this, &YalnMainWin::onTogglePathPanel);
+    if (m_pathDock != nullptr)
+    {
+        connect(m_pathDock, &QDockWidget::visibilityChanged, this,
+                [pathPanelAction](bool visible) {
+                    if (pathPanelAction != nullptr)
+                    {
+                        QSignalBlocker blocker(pathPanelAction);
+                        pathPanelAction->setChecked(visible);
+                    }
+                });
+    }
+    QAction* farRenderAction = findChild<QAction*>("farRenderAction");
+    connect(farRenderAction, &QAction::toggled,
+            this, &YalnMainWin::onToggleFarRender);
+    QAction* doubleClickFocusAction = findChild<QAction*>("doubleClickFocusAction");
+    connect(doubleClickFocusAction, &QAction::toggled,
+            this, &YalnMainWin::onToggleDoubleClickFocus);
+
+    connect(m_pathPlayButton, &QPushButton::clicked, this, [this]() {
+        YalnPathCamera* path = m_viewer->pathCamera();
+        if (path == nullptr)
+        {
+            return;
+        }
+        if (!path->isPlaying())
+        {
+            if (path->waypointCount() < 2)
+            {
+                showStatus(QString::fromUtf8("请至少添加两个路径点后再播放"));
+                return;
+            }
+            // 播放时自动切换到路径相机，否则 update 不会被调用
+            const auto& cameras = m_viewer->cameras();
+            for (std::size_t i = 0; i < cameras.size(); ++i)
+            {
+                if (cameras[i].camera.get() == path)
+                {
+                    m_viewer->setActiveCamera(static_cast<int>(i));
+                    break;
+                }
+            }
+        }
+        m_viewer->setPathPlaying(!path->isPlaying());
+    });
+    connect(m_pathResetButton, &QPushButton::clicked, this, [this]() {
+        if (YalnPathCamera* path = m_viewer->pathCamera())
+        {
+            path->seekToStart();
+            refreshPathWaypointList();
+            showStatus(QString::fromUtf8("路径相机已回到起点"));
+        }
+    });
+    connect(m_pathLoopCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (m_updatingPathUi) return;
+        if (YalnPathCamera* path = m_viewer->pathCamera())
+        {
+            path->setLooping(checked);
+        }
+    });
+    connect(m_pathLinearSpeedSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double v) {
+                if (m_updatingPathUi) return;
+                if (YalnPathCamera* path = m_viewer->pathCamera())
+                    path->setLinearSpeed(static_cast<float>(v));
+            });
+    connect(m_pathAngularSpeedSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+            this, [this](double v) {
+                if (m_updatingPathUi) return;
+                if (YalnPathCamera* path = m_viewer->pathCamera())
+                    path->setAngularSpeed(static_cast<float>(v));
+            });
+    for (QDoubleSpinBox* spin : m_angVelSpins)
+    {
+        connect(spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, [this]() {
+                    if (m_updatingPathUi) return;
+                    if (YalnPathCamera* path = m_viewer->pathCamera())
+                    {
+                        path->setAngularVelocityQuat(YalnQuat(
+                            static_cast<float>(m_angVelSpins[0]->value()),
+                            static_cast<float>(m_angVelSpins[1]->value()),
+                            static_cast<float>(m_angVelSpins[2]->value()),
+                            static_cast<float>(m_angVelSpins[3]->value())));
+                    }
+                });
+    }
+
+    connect(m_pathCaptureButton, &QPushButton::clicked, this, [this]() {
+        m_viewer->addWaypointFromCurrentView();
+    });
+    connect(m_pathPickButton, &QPushButton::toggled, this, [this](bool enabled) {
+        m_viewer->setWaypointPickMode(enabled);
+    });
+    connect(m_viewer, &QtViewer::waypointPickModeChanged, this, [this](bool enabled) {
+        if (m_pathPickButton != nullptr)
+        {
+            QSignalBlocker blocker(m_pathPickButton);
+            m_pathPickButton->setChecked(enabled);
+        }
+        showStatus(enabled
+            ? QString::fromUtf8("点选捕获已开启：左键点击模型表面添加路径点（按 P 退出）")
+            : QString::fromUtf8("点选捕获已关闭"));
+    });
+    connect(m_viewer, &QtViewer::pathWaypointCaptured, this, [this](int index) {
+        refreshPathWaypointList();
+        if (m_waypointList != nullptr && index >= 0 &&
+            index < m_waypointList->count())
+        {
+            m_waypointList->setCurrentRow(index);
+        }
+        if (YalnPathCamera* path = m_viewer->pathCamera())
+        {
+            if (index >= 0 && static_cast<std::size_t>(index) < path->waypointCount())
+            {
+                const YalnPathWaypoint& wp = path->waypoints()[static_cast<std::size_t>(index)];
+                showStatus(QString::fromUtf8("已捕获路径点 #%1：pos(%2, %3, %4)  q(%5, %6, %7, %8)")
+                    .arg(index)
+                    .arg(wp.position.x, 0, 'f', 2)
+                    .arg(wp.position.y, 0, 'f', 2)
+                    .arg(wp.position.z, 0, 'f', 2)
+                    .arg(wp.orientation.w(), 0, 'f', 3)
+                    .arg(wp.orientation.x(), 0, 'f', 3)
+                    .arg(wp.orientation.y(), 0, 'f', 3)
+                    .arg(wp.orientation.z(), 0, 'f', 3));
+            }
+        }
+    });
+    connect(m_pathInsertButton, &QPushButton::clicked, this, [this]() {
+        const int row = m_waypointList != nullptr ? m_waypointList->currentRow() : -1;
+        const std::size_t index = (row >= 0)
+            ? static_cast<std::size_t>(row + 1)
+            : (m_viewer->pathCamera() ? m_viewer->pathCamera()->waypointCount() : 0);
+        showWaypointDialog(index, true);
+    });
+    connect(m_pathEditButton, &QPushButton::clicked, this, [this]() {
+        const int row = m_waypointList != nullptr ? m_waypointList->currentRow() : -1;
+        if (row >= 0)
+        {
+            showWaypointDialog(static_cast<std::size_t>(row), false);
+        }
+    });
+    connect(m_waypointList, &QListWidget::itemDoubleClicked, this,
+            [this](QListWidgetItem*) {
+                const int row = m_waypointList->currentRow();
+                if (row >= 0)
+                {
+                    showWaypointDialog(static_cast<std::size_t>(row), false);
+                }
+            });
+    connect(m_waypointList, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (m_waypointList == nullptr || m_viewer->pathCamera() == nullptr) return;
+        const std::size_t count = m_viewer->pathCamera()->waypointCount();
+        m_pathEditButton->setEnabled(row >= 0);
+        m_pathRemoveButton->setEnabled(row >= 0);
+        m_pathUpButton->setEnabled(row > 0);
+        m_pathDownButton->setEnabled(row >= 0 && row + 1 < static_cast<int>(count));
+    });
+    connect(m_pathRemoveButton, &QPushButton::clicked, this, [this]() {
+        YalnPathCamera* path = m_viewer->pathCamera();
+        const int row = m_waypointList != nullptr ? m_waypointList->currentRow() : -1;
+        if (path != nullptr && row >= 0)
+        {
+            path->removeWaypoint(static_cast<std::size_t>(row));
+            refreshPathWaypointList();
+        }
+    });
+    connect(m_pathUpButton, &QPushButton::clicked, this, [this]() {
+        YalnPathCamera* path = m_viewer->pathCamera();
+        const int row = m_waypointList != nullptr ? m_waypointList->currentRow() : -1;
+        if (path != nullptr && row > 0)
+        {
+            path->moveWaypoint(static_cast<std::size_t>(row),
+                               static_cast<std::size_t>(row - 1));
+            refreshPathWaypointList();
+            m_waypointList->setCurrentRow(row - 1);
+        }
+    });
+    connect(m_pathDownButton, &QPushButton::clicked, this, [this]() {
+        YalnPathCamera* path = m_viewer->pathCamera();
+        const int row = m_waypointList != nullptr ? m_waypointList->currentRow() : -1;
+        if (path != nullptr && row >= 0 &&
+            row + 1 < static_cast<int>(path->waypointCount()))
+        {
+            path->moveWaypoint(static_cast<std::size_t>(row),
+                               static_cast<std::size_t>(row + 1));
+            refreshPathWaypointList();
+            m_waypointList->setCurrentRow(row + 1);
+        }
+    });
+    connect(m_pathClearButton, &QPushButton::clicked, this, [this]() {
+        if (YalnPathCamera* path = m_viewer->pathCamera())
+        {
+            m_viewer->setPathPlaying(false);
+            path->clearWaypoints();
+            refreshPathWaypointList();
+            showStatus(QString::fromUtf8("已清空路径点"));
+        }
+    });
+    connect(m_pathImportButton, &QPushButton::clicked, this, [this]() {
+        const QString file = QFileDialog::getOpenFileName(
+            this, QString::fromUtf8("导入路径"),
+            QDir::currentPath(), QString::fromUtf8("路径文件 (*.json);;所有文件 (*)"));
+        if (!file.isEmpty())
+        {
+            importPathFile(file);
+        }
+    });
+    connect(m_pathExportButton, &QPushButton::clicked, this, [this]() {
+        YalnPathCamera* path = m_viewer != nullptr ? m_viewer->pathCamera() : nullptr;
+        if (path == nullptr)
+        {
+            return;
+        }
+        const QString file = QFileDialog::getSaveFileName(
+            this, QString::fromUtf8("导出路径"),
+            QDir::currentPath() + "/village_tour_path.json",
+            QString::fromUtf8("路径文件 (*.json);;所有文件 (*)"));
+        if (file.isEmpty())
+        {
+            return;
+        }
+        YalnPathDocument doc;
+        doc.waypoints = path->waypoints();
+        doc.linearSpeed = path->linearSpeed();
+        doc.angularSpeedDeg = path->angularSpeedDeg();
+        doc.angularVelocity = path->angularVelocityQuat();
+        doc.looping = path->isLooping();
+        QString error;
+        if (YalnPathIO::saveFile(file, doc, &error))
+        {
+            showStatus(QString::fromUtf8("已导出路径：%1（%2 个路径点）")
+                           .arg(file).arg(static_cast<int>(doc.waypoints.size())));
+        }
+        else
+        {
+            QMessageBox::warning(this, QString::fromUtf8("导出路径失败"), error);
+        }
+    });
+
     // ---- 分屏对比 ----
     QAction* splitAction = findChild<QAction*>("splitAction");
     connect(splitAction, &QAction::toggled, this, &YalnMainWin::onToggleSplit);
@@ -473,10 +1172,15 @@ void YalnMainWin::connectSignals()
                     m_lastFrameCount = frameCount;
                     m_fpsTimer.restart();
                     const YalnView::DrawStats stats = m_viewer->drawStats();
-                    showStatus(QString("Frame: %1 | FPS: %2 | Draw: %3/%4 | Culled: %5")
+                    const bool skipped = m_viewer->isFarRenderSkipped();
+                    showStatus(QString("Frame: %1 | FPS: %2 | Draw: %3/%4 | Culled: %5%6")
                                    .arg(frameCount).arg(fps)
-                                   .arg(stats.visible).arg(stats.instances)
-                                   .arg(stats.culled));
+                                   .arg(skipped ? 0 : stats.visible)
+                                   .arg(skipped ? 0 : stats.instances)
+                                   .arg(skipped ? 0 : stats.culled)
+                                   .arg(skipped ? QString::fromUtf8(" | 远距跳过渲染")
+                                                : QString()));
+                    updatePathStatus();
                 }
             });
 
@@ -853,13 +1557,21 @@ void YalnMainWin::loadModelFile(const QString& fileName)
 
             // 同步投影深度范围：大尺度模型（如米制城市）需要更远的 far，
             // 否则整个模型落在远裁剪面之外、被视锥剔除（表现为看不到模型）。
-            // fov 沿用相机当前值（45°），aspect 用视口实际宽高比。
+            // 正交相机的 far 由 QtViewer::updateClipPlanes() 按包围盒动态计算，
+            // 此处只更新宽高比，避免 setPerspective 按 near 平面压缩正交视野。
             const float aspect = (m_viewer->height() > 0)
                 ? static_cast<float>(m_viewer->width()) / static_cast<float>(m_viewer->height())
                 : 1280.0f / 800.0f;
-            camera->setPerspective(45.0f, aspect,
-                                   asset.cameraHint.nearPlane,
-                                   asset.cameraHint.farPlane);
+            if (dynamic_cast<YalnOrthoCamera*>(camera.get()) != nullptr)
+            {
+                camera->setAspectRatio(aspect);
+            }
+            else
+            {
+                camera->setPerspective(45.0f, aspect,
+                                       asset.cameraHint.nearPlane,
+                                       asset.cameraHint.farPlane);
+            }
         }
     }
 
@@ -1262,6 +1974,51 @@ void YalnMainWin::onTogglePauseSun(bool paused)
                       : QString::fromUtf8("太阳旋转已恢复"));
 }
 
+void YalnMainWin::onCameraTriggered(QAction* action)
+{
+    if (action != nullptr)
+    {
+        m_viewer->setActiveCamera(action->data().toInt());
+    }
+}
+
+void YalnMainWin::onTogglePathPanel(bool enabled)
+{
+    if (m_pathDock != nullptr)
+    {
+        m_pathDock->setVisible(enabled);
+    }
+}
+
+void YalnMainWin::onToggleFarRender(bool enabled)
+{
+    m_viewer->setFarRenderEnabled(enabled);
+    showStatus(enabled
+        ? QString::fromUtf8("远距跳过渲染已开启：缩小超阈值时只清屏不绘制场景")
+        : QString::fromUtf8("远距跳过渲染已关闭"));
+}
+
+void YalnMainWin::onToggleDoubleClickFocus(bool enabled)
+{
+    m_viewer->setDoubleClickFocusEnabled(enabled);
+    showStatus(enabled ? QString::fromUtf8("双击模型设视点已开启")
+                       : QString::fromUtf8("双击模型设视点已关闭"));
+}
+
+void YalnMainWin::onPathPlaybackChanged(bool playing)
+{
+    if (m_pathPlayButton != nullptr)
+    {
+        m_pathPlayButton->setText(playing ? QString::fromUtf8("暂停")
+                                          : QString::fromUtf8("播放"));
+    }
+    updatePathStatus();
+    if (playing)
+    {
+        showStatus(QString::fromUtf8("路径漫游开始"));
+    }
+}
+
 void YalnMainWin::resizeEvent(QResizeEvent* event)
 {
     QMainWindow::resizeEvent(event);
@@ -1394,12 +2151,9 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
     setupPersistentLighting();
 
     // ---- 相机 ----
-    const float aspect = 1280.0f / 800.0f;
-    YalnPerspectiveCameraPtr camera(
-        new YalnPerspectiveCamera(45.0f, aspect, 0.1f, 100.0f));
-    camera->setPosition(glm::vec3(16.0f, -18.0f, 14.0f));
-    camera->setTarget(glm::vec3(0.0f, 0.0f, 1.0f));
-    m_viewer->setCamera(camera);
+    // QtViewer 构造时已注册全部相机（含初始姿态），不再另建游离相机，
+    // 保证 m_viewer->camera() 始终指向注册表内当前激活项。
+    m_viewer->setActiveCamera(0);
 
     // ---- 模式控制器（初始化后创建，才能注册线框 PSO）----
     m_modeController = std::make_unique<YalnRenderModeController>(*m_viewer);
@@ -1479,6 +2233,16 @@ bool YalnMainWin::initializeVulkan(std::string_view appName)
             {
                 showStatus(QString::fromUtf8("未知诊断视图: %1（可用 0~6 或视图名称）").arg(value));
             }
+            break;
+        }
+    }
+
+    // --load-path=<file>：启动时导入 JSON 路径（与设置面板「导入路径」同一入口）
+    for (const QString& arg : args)
+    {
+        if (arg.startsWith("--load-path="))
+        {
+            importPathFile(arg.mid(12));
             break;
         }
     }

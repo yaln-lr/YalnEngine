@@ -11,8 +11,9 @@
 //  天底而不发生姿态翻转，不存在欧拉角方案的俯仰死区。配合
 //  moveForward/moveRight/moveUp 实现飞行控制。
 //
-//  局部坐标系约定：forward = 朝向作用在 +X 上；yaw 绕世界 Z 轴（左乘），
-//  pitch 绕本地 Y 轴（右乘）。抬头为正。
+//  局部坐标系约定（与 YalnPathCamera 统一）：forward = 朝向作用在 +X 上，
+//  up = +Y，right = +Z；yaw 绕世界 Z 轴（左乘），pitch 绕本地 +Z 右轴（右乘）。
+//  抬头为正，任意俯仰无翻转死区。
 //  投影复用透视相机，仅替换朝向与视图矩阵。
 // ============================================================================
 class YALN_CORE_EXPORT YalnFirstPersonCamera : public YalnPerspectiveCamera
@@ -37,6 +38,12 @@ public:
     // 朝向整体赋值（四元数，自动归一化）
     void setOrientation(const Eigen::Quaternionf& q) { m_orientation = q.normalized(); }
     const Eigen::Quaternionf& orientation() const    { return m_orientation; }
+    // 与路径相机一致的 lookAt 四元数构造（+X=前、+Y=上、+Z=右）
+    static Eigen::Quaternionf orientationFromLookAt(const glm::vec3& forward,
+                                                    const glm::vec3& up) {
+        return lookAtOrientation(forward, up);
+    }
+    glm::vec3 upVector() const;
 
     // 从四元数反解欧拉分量（诊断/调试用）
     float getYaw() const;

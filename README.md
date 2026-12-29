@@ -31,6 +31,10 @@ YalnEngine/
 │   │   ├── yalnvertex.h        # 通用顶点体系（语义/布局 + P/PC/PCN 等预设）
 │   │   ├── yalncamera.h        # 相机基类
 │   │   ├── yalnperspectivecamera.h  # 透视相机
+│   │   ├── yalnorthocamera.h   # 正交相机（Vulkan [0,1] 深度映射）
+│   │   ├── yalnfirstpersoncamera.h # 第一人称四元数飞行相机
+│   │   ├── yalnorbitcamera.h   # 轨道相机
+│   │   ├── yalnpathcamera.h    # 路径漫游相机（路径点 + 四元数姿态/角速度）
 │   │   ├── yalnnode.h          # 场景树节点（变换/开关/自旋/公告板）
 │   │   ├── yalnlight.h         # 灯光系统（环境/平行/点/聚光 + GPU 打包）
 │   │   └── yalnmath.h          # Eigen 四元数 ↔ glm 矩阵/向量桥接
@@ -46,6 +50,7 @@ YalnEngine/
 │   ├── include/yalnmodelloader.h # 模型加载子系统（IYalnModelLoader + YalnModelManager）
 │   ├── include/yalnobjloader.h  # Wavefront OBJ 加载器（vendored rapidobj）
 │   ├── include/yalnpcnmesh.h # YalnPcnMesh（PCN 自定义顶点格式验证网格）
+│   ├── include/yalnpathio.h   # YalnPathIO（路径 JSON 读写 + YalnPathDocument）
 │   └── src/main.cpp            # 入口：装配 QApplication + YalnMainWin
 ├── shader/shaders/             # 共享着色器源码（GLSL，构建时编译到 build/mingw/shaders）
 │   ├── shader.vert             # 顶点着色器（GLSL）
@@ -67,7 +72,8 @@ YalnEngine/
 │   ├── 模型加载系统架构设计.md   # 加载器抽象/OBJ 实现/场景接入与实测数据
 │   ├── 模型加载后期扩展开发指南.md # 新增格式四步走、大文件加载优化
 │   ├── 分屏对比渲染实现方案.md   # 分屏拖拽、双视图渲染模式对比设计
-│   └── 灯光使用说明.md          # 四类光源 API、调参指南、FAQ
+│   ├── 灯光使用说明.md          # 四类光源 API、调参指南、FAQ
+│   └── village_tour_path.json  # 路径漫游示例路径（--load-path 可直接导入）
 ├── thirdparty/                 # 第三方依赖（DLL、Eigen 头文件）
 ├── build/                      # 构建输出目录（已由 .gitignore 忽略）
 │   └── mingw/viewer/           # yalnviewer.exe 及运行时资源
@@ -111,7 +117,7 @@ cmake --build build/mingw
 $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 ```
 
-常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--load-model=<path>`（启动即加载 OBJ 模型，配 `--no-fit-camera` 可关闭自动取景）、`--mode=0..4`（切换渲染模式）、`--debug-view=<0..6|名称>`（启动即进入指定渲染诊断视图）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
+常用命令行参数（自动化 / CI）：`--load-village`（启动即加载场景）、`--load-model=<path>`（启动即加载 OBJ 模型，配 `--no-fit-camera` 可关闭自动取景）、`--load-path=<file>`（启动即导入 JSON 路径，如 `--load-path=docs/village_tour_path.json`）、`--mode=0..4`（切换渲染模式）、`--debug-view=<0..6|名称>`（启动即进入指定渲染诊断视图）、`--quit-after=秒`（定时退出）、`--demo-vertex-pcn`（自定义 PCN 顶点格式演示）、`--demo-render-extension`（旧材质示例）。
 
 ### VS Code
 
@@ -163,6 +169,32 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 
 按钮面板还包含三个对照开关：`阴影开关(H)`（与菜单同步）、`自适应阴影范围`（关闭后回退固定 `orthoExtent=30`，可在大模型上复现影子丢失）、`暂停太阳旋转`（冻结太阳角度便于同方向 A/B 对比）。诊断视图经 `YalnRendererConfig::debugView` → `YalnFrameUniform::debugParams.x` 传入 `shader.frag`，只改片段输出，不新增 Pass 或描述符；扩展新视图只需枚举、描述表与 `debugViewOutput()` 三处。
 
+### 相机切换与路径漫游
+
+`View` → `相机(&V)` 菜单由 `QtViewer::cameras()` 注册表自动生成，切换时无缝继承当前位置/观察点，播放中的路径相机会自动暂停：
+
+| 相机 | 快捷键 | 说明 |
+|------|--------|------|
+| 透视相机 | `Ctrl+1` | 默认相机，视距等比缩放、近裁剪面随视距动态收缩，可无限放大贴近表面 |
+| 轨道相机 | `Ctrl+2` | 绕目标点轨道旋转 |
+| 第一人称相机 | `Ctrl+3` | 四元数姿态自由飞行，无万向死锁 |
+| 正交相机 | `Ctrl+4` | 正交投影（Vulkan `[0,1]` 深度映射），适合等轴测/CAD 视角 |
+| 路径漫游相机 | `Ctrl+5` | 沿路径点按线速度推进，姿态四元数最短弧 SLERP 插值 |
+
+`相机(&V)` → `路径相机设置(&W)` 打开右侧「路径漫游相机 · 设置」停靠面板：
+
+- **播放控制**：`播放/暂停`（自动切到路径相机）、`回到起点`、`循环`；状态行显示路径点数、当前段与进度。
+- **速度与角速度**：全局线速度、姿态 SLERP 最大角速度（°/秒）、`角速度四元数 (w,x,y,z)`（每秒自旋增量，`Identity` 为无自旋，附「绕 Z 轴 90°/秒」预设）。
+- **路径点 CRUD（捕获 + 点选）**：
+  - 视角捕获：先摆好视角，按 `K` 或点 `+ 捕获当前视角 (K)`，把当前相机位置与四元数姿态追加为路径点。透视/正交/轨道相机由视线与上方向换算四元数，第一人称/路径相机直接读取自身四元数姿态。
+  - 点选捕获：按 `P` 或点 `点选模型添加 (P)` 开启点选模式（十字光标），左键短按模型表面即在命中点生成路径点，姿态取「当前机位 → 命中点」的接近方向，到达后视线自然沿行进方向继续；拖拽仍照常旋转视角，再按 `P` 退出。
+  - `插入`、`编辑...`、`删除`、`上移/下移`、`清空`；双击列表项直接编辑。编辑对话框可点「从当前视角捕获位置与姿态」回填，并单独设置段速度覆盖（`0` = 使用全局线速度）。
+  - **导入/导出路径**：`导入路径...` / `导出路径...` 读写 JSON（`YalnPathIO`，基于 Qt `QJsonDocument`），包含全局线速度、姿态角速度、四元数角速度、循环开关与全部路径点；命令行 `--load-path=<file>` 使用同一入口。完整可用示例见 `docs/village_tour_path.json`。
+
+路径相机与第一人称相机在**非播放状态**下同样支持完整手动漫游：旋转、缩放、平移与 WASD/QE 飞行的步长由场景包围盒初始化并随滚轮等比缩放，近裁剪面也按该有效交互距离自适应，与透视相机保持一致的屏幕手感和深度精度（播放期间由路径点接管，停止播放即可继续手动调整视角）。两者与路径点统一使用 `yalnmath.h` 的 `lookAtOrientation()` / `rotateViewOrientation()` 四元数约定（`+X=前、+Y=上、+Z=右`；yaw 绕世界 Z、pitch 绕本地右轴），`setTarget()` 始终以世界 Z 为上方向参考，避免累积 roll 导致俯仰污染方位角。轨道相机右键平移与相机切换统一按「先 `setTarget` 再 `setPosition`」顺序，避免球坐标重算造成平移翻倍或切换跳变；正交相机滚轮直接缩放正交视口范围、右键平移按视口世界高度换算步长。
+
+辅助开关（`View` 菜单）：`远距跳过渲染` 在相机视距超过场景包围盒对角线约 10 倍时只清屏、跳过场景提交（状态栏显示「远距跳过渲染」）；`双击模型设视点` 通过屏幕射线 + AABB 粗筛 + 精确三角形求交定位命中表面，再按五次 smootherstep 缓入缓出**平滑运镜**到新视点（时长随移动距离自适应 0.65~2 秒，朝向驱动相机以四元数最短弧 SLERP 转向并轻微推进），期间任意按键/鼠标/滚轮操作会立即打断过渡。
+
 ### 村庄示例场景（viewer）
 
 40×40 大地图上的低多边形村庄，约 307 节点 / 259 绘制项，同类物体共享网格、GPU 缓冲去重：
@@ -185,7 +217,8 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | 左键拖动 | 旋转相机（绕目标点轨道旋转，Z 轴向上） |
 | 右键拖动 | 平移相机（视平面内） |
 | 中键拖动 | 缩放（沿 Z 轴） |
-| 滚轮 | 缩放物体 |
+| 滚轮 | 沿视距等比缩放（可无限放大；缩小超过阈值时配合「远距跳过渲染」停止绘制） |
+| 双击模型表面 | 平滑运镜把相机视点（旋转中心）移到命中点 |
 
 ### 键盘控制
 
@@ -198,6 +231,8 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 | `Q` / `E` | 沿 Z 轴下/上移动 |
 | `+` / `=` | 放大 |
 | `-` | 缩小 |
+| `K` | 把当前视角（位置 + 四元数姿态）捕获为路径点 |
+| `P` | 切换「点选模型表面捕获路径点」模式 |
 | `R` | 重置所有变换 |
 | `ESC` | 退出程序 |
 
@@ -223,6 +258,7 @@ $env:VK_LAYER_PATH = "D:/VulkanSDK/1.4.341.1/Bin"
 - **运行时自包含部署**: 构建后 exe 目录拷入核心 DLL、MinGW 运行时与 Qt 运行时（windeployqt），无需配置 PATH 即可运行
 - **着色器自动编译**: 构建时使用 glslc 自动编译 GLSL 着色器
 - **交互控制**: 键盘 + 鼠标实时控制相机，菜单控制场景与模型加载
+- **相机系统**: 注册表驱动的多相机切换 + `YalnPathCamera` 路径漫游（位置线性推进、姿态四元数最短弧 SLERP、可叠加四元数角速度自旋）；动态近/远裁剪面支持无限放大，远距阈值可跳过场景渲染；双击三角形精确拾取设置旋转中心
 - **渲染模式切换**: 正常 / 白膜 / 网格 / 白膜+网格 / 正常+网格 五种模式，切换只改 drawable 的主材质与叠加材质列表、不重建 GPU 资源；白膜走独立 shader，线框由常驻的叠加 Pass 绘制（详见 `docs/Viewer渲染模式与MainWindow重构.md`）
 - **模型加载**: 可扩展加载器架构（`IYalnModelLoader` 抽象基类 + `YalnModelManager` 注册表，新增格式只需实现虚函数并注册一次），内置 Wavefront OBJ（vendored rapidobj）；多材质拆分子网格、同张贴图只上传一次、按包围盒自动取景并同步 near/far（详见 `docs/模型加载系统架构设计.md`）
 - **视锥剔除**: `YalnRenderWorld::buildFrame()` 按相机视锥对实例包围盒做 AABB 测试并跳过不可见项（可运行时开关，`view.drawStats()` 输出可见/剔除/实例数，无包围盒的实例保守保留；详见 `core/include/yalnfrustum.h`）

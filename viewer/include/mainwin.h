@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "yalninterfaces.h"
+#include "yalnmath.h"
 #include "yalnscenefactory.h"
 #include "yalnrendermodecontroller.h"
 #include "yalnvillagetextures.h"
@@ -22,6 +23,10 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QComboBox;
 class QPushButton;
+class QDoubleSpinBox;
+class QCheckBox;
+class QListWidget;
+class QMenu;
 class YalnSplitHandle;
 class YalnSunLightNode;
 
@@ -58,6 +63,11 @@ private slots:
     void onToggleDebugPanel(bool enabled);
     void onToggleAdaptiveShadow(bool enabled);
     void onTogglePauseSun(bool paused);
+    void onCameraTriggered(QAction* action);
+    void onTogglePathPanel(bool enabled);
+    void onToggleFarRender(bool enabled);
+    void onToggleDoubleClickFocus(bool enabled);
+    void onPathPlaybackChanged(bool playing);
     void onConfigureSun();
     void onAbout();
     void onQuit();
@@ -69,6 +79,13 @@ private:
     void buildUi();
     void buildSplitPanel(QWidget* parent);
     void buildDebugPanel();
+    void buildCameraMenu(QMenu* viewMenu);  // 由 QtViewer::cameras() 自动生成相机切换菜单
+    void buildPathCameraPanel();       // 路径漫游相机设置停靠面板
+    void refreshPathWaypointList();
+    void refreshPathSettings();
+    void updatePathStatus();
+    void importPathFile(const QString& filePath);  // 导入 JSON 路径并应用到路径相机
+    void showWaypointDialog(std::size_t index, bool insertMode);
     void connectSignals();
     void applySplitConfig();   // 把当前分屏状态注入帧管线
     void layoutSplitHandle();  // 手柄随容器尺寸/比例重新定位
@@ -122,6 +139,29 @@ private:
     QPushButton*       m_adaptiveShadowButton = nullptr;
     QPushButton*       m_pauseSunButton = nullptr;
     YalnDebugView      m_debugView = YalnDebugView::None;
+
+    // ---- 相机切换与路径漫游设置 ----
+    QActionGroup*      m_cameraGroup = nullptr;
+    QDockWidget*       m_pathDock = nullptr;
+    QListWidget*       m_waypointList = nullptr;
+    QPushButton*       m_pathPlayButton = nullptr;
+    QPushButton*       m_pathResetButton = nullptr;
+    QPushButton*       m_pathCaptureButton = nullptr;
+    QPushButton*       m_pathPickButton = nullptr;
+    QPushButton*       m_pathInsertButton = nullptr;
+    QPushButton*       m_pathEditButton = nullptr;
+    QPushButton*       m_pathRemoveButton = nullptr;
+    QPushButton*       m_pathUpButton = nullptr;
+    QPushButton*       m_pathDownButton = nullptr;
+    QPushButton*       m_pathClearButton = nullptr;
+    QPushButton*       m_pathImportButton = nullptr;
+    QPushButton*       m_pathExportButton = nullptr;
+    QCheckBox*         m_pathLoopCheck = nullptr;
+    QDoubleSpinBox*    m_pathLinearSpeedSpin = nullptr;
+    QDoubleSpinBox*    m_pathAngularSpeedSpin = nullptr;
+    QDoubleSpinBox*    m_angVelSpins[4] = {};   // w, x, y, z（每秒旋转增量四元数）
+    QLabel*            m_pathStatusLabel = nullptr;
+    bool               m_updatingPathUi = false;
 
     std::unique_ptr<YalnRenderModeController> m_modeController;
 
